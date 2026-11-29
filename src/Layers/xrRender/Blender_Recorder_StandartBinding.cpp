@@ -1328,6 +1328,17 @@ static class cl_painter_fire_scope_map : public R_constant_setup
 {
     void setup(R_constant* C) override {RCache.set_c(C,painterFireScopeMap);}
 } binder_painter_fire_scope_map;
+// SSS 24's constant, read by Atmospherics RC8.1 / RC8.2 to pick temporal dither
+// (brodrigz 2c21bc69f): upscaler (0 none, 1 FSR, 2 DLSS), render scale.
+static class ssfx_upscaling_setup : public R_constant_setup
+{
+    void setup(R_constant* C) override
+    {
+        const unsigned kind = dlss::UpscalerKind();
+        const float scale = kind ? float(dlss::RenderWidth()) / float(Device.dwWidth) : 1.0f;
+        RCache.set_c(C, float(kind), scale, 0.0f, 0.0f);
+    }
+} binder_ssfx_upscaling_setup;
 static class dlss_temporal_jitter : public R_constant_setup
 {
     void setup(R_constant* C) override
@@ -1737,6 +1748,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("dlss_params", &binder_dlss_params);
 	r_Constant("dlss_temporal_jitter", &binder_dlss_temporal_jitter);
 	r_Constant("painter_fire_scope_map", &binder_painter_fire_scope_map);
+	r_Constant("ssfx_upscaling_setup", &binder_ssfx_upscaling_setup);
 	r_Constant("m_upscaler_reproject", &binder_upscaler_reproject);
 	r_Constant("painter_air_map", &binder_painter_air_map); // firerework
 	r_Constant("painter_air_k", &binder_painter_air_k);

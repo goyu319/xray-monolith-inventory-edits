@@ -82,8 +82,9 @@ smem_value* smem_container::dock(u32 dwCRC, u32 dwLength, void* ptr)
 void smem_container::clean()
 {
 	cs.Enter();
-	// QUARK (port): one pass, the order kept. Erasing the freed entries one by one moved the whole tail each time,
-	// seconds on the main thread for a long session's container (game end, level unload, device reset).
+	// One pass, order kept: erasing freed entries one at a time moved the whole tail each time, which took
+	// seconds on the main thread for a long session's container (level unload, game exit, device reset).
+	// Ported from Quark 1.5.2.
 	container.erase(std::remove_if(container.begin(), container.end(), [](smem_value* value) {
 		if (value->dwReference.load(std::memory_order_acquire) != 0)
 			return false;
