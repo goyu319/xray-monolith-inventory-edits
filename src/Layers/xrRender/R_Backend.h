@@ -94,7 +94,7 @@ public:
 	{
 		// D3D11 supports 128 SRVs; anatomy detail needs 19 pixel resources.
 #ifdef USE_DX11
-		mtMaxPixelShaderTextures = 64, // blood cells + full tissue/gear resources; D3D11 supports 128
+		mtMaxPixelShaderTextures = 128, // blood cells + full tissue/gear resources; D3D11 supports 128
 #else
 		mtMaxPixelShaderTextures = 16,
 #endif
@@ -103,7 +103,7 @@ public:
 #	ifdef USE_DX11
 		mtMaxHullShaderTextures = 16,
 		mtMaxDomainShaderTextures = 16,
-		mtMaxComputeShaderTextures = 16,
+		mtMaxComputeShaderTextures = 128,
 #	endif
 	};
 
@@ -235,6 +235,7 @@ private:
 
 	// Lists-expanded
 	CTexture* textures_ps [mtMaxPixelShaderTextures]; // stages
+	u32 textures_ps_used; // pixel stages from here up are empty
 	//CTexture*						textures_vs	[5	];	// dmap + 4 vs
 	CTexture* textures_vs [mtMaxVertexShaderTextures]; // 4 vs
 #if defined(USE_DX10) || defined(USE_DX11)
@@ -243,6 +244,7 @@ private:
 	CTexture* textures_hs [mtMaxHullShaderTextures]; // 4 vs
 	CTexture* textures_ds [mtMaxDomainShaderTextures]; // 4 vs
 	CTexture* textures_cs [mtMaxComputeShaderTextures]; // 4 vs
+	u32 textures_cs_used; // compute stages from here up are empty
 #	endif
 #endif	//	USE_DX10
 #ifdef _EDITOR
