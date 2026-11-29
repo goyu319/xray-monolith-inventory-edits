@@ -179,3 +179,10 @@ S.T.A.L.K.E.R. Anomaly + GAMMA 環境の作業メモ（エンジン開発部分�
 - テキストを書き換えるときは、改行コード（CRLF）を保つためにバイト単位で扱う
 - エンジンを修正したら、フォークに push して Actions でビルドし、ユーザーがゲーム内で確認する
 - 上流（v0.4 の作者）に報告するときは、原因と修正の最小限の差分を伝える
+
+## 2026-11-29: 本家 v0.7.3-dev をマージ（ブランチ goyu-v051-painter-v073、Actions 46249430059 成功）
+- BloodEngine 11/25 合流版（goyu-v051-painter-be1125）の上に v0.7.3-dev（56 コミット）をマージ。衝突 5 か所は両方残した（ssfx_upscaling_setup と Painter の fire scope 定数、shader_prewarm と PainterPrepareLevelShaders、AVX2 のまま XrProfilerDefines を追加）
+- mod 側：パックの変更分だけ手で上書き（G1：scope_3dss_common.h / scope_glass_pbr_material.h / slopray_condlist_guard.script、3：st_monolith_dlss.xml / modxml_dlss_options.script / svp_*、4：deffer_grass.vs、6：zzz_pip_scope_effects_off.script、Better Beef 用アドオン：z_beefs_nvgs.script）。元のファイルは各 MOD の _goyu_backup_before_v073
+- G1 の _engine_copies_backup に移したスクリプト（エンジン db の版を優先）は戻していない
+- Glossy 2.7 は RC8.2 用の terrain_bump_share を自分で持つので、goyu_painter_atmos_rc8.txt の代わりの定義を削除
+- 未完：RC8.2 用アドオン（Add-on - Atmospherics RC8.2 users）の zip がユーザーのパックに無く、RC7 用のまま
