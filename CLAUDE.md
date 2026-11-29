@@ -186,3 +186,4 @@ S.T.A.L.K.E.R. Anomaly + GAMMA 環境の作業メモ（エンジン開発部分�
 - G1 の _engine_copies_backup に移したスクリプト（エンジン db の版を優先）は戻していない
 - Glossy 2.7 は RC8.2 用の terrain_bump_share を自分で持つので、goyu_painter_atmos_rc8.txt の代わりの定義を削除
 - 未完：RC8.2 用アドオン（Add-on - Atmospherics RC8.2 users）の zip がユーザーのパックに無く、RC7 用のまま
+- 2026-11-29：コンソールコマンド `snd_npc_step_volume`（0〜4、標準 1）を追加。プレイヤー以外の足音の音量に掛ける（step_manager.cpp の play_next）。音量は距離減衰の上限として働くので、遠くの足音や snd_gain_limit に当たる近くの足音は変わらない。ユーザーは 1.3

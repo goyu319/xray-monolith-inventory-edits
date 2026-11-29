@@ -16,6 +16,7 @@ BOOL debug_step_info_load = FALSE;
 #endif
 
 extern float psHUDStepSoundVolume;
+extern float g_goyu_npc_step_volume;
 
 float g_step_sound_distance = 50.0f;
 float g_step_particle_distance = 50.0f;
@@ -368,6 +369,9 @@ void CStepManager::material_sound::play_next(SGameMtlPair* mtl_pair, CEntityAliv
 	}
 
 	float vol = (b_hud_mode) ? volume * psHUDStepSoundVolume : volume;
+	// GOYU: everyone but the player, times snd_npc_step_volume
+	if (object->ID() != 0)
+		vol *= g_goyu_npc_step_volume;
 	if (b_hud_mode)
 		sound_pos.set(0, 0, 0);
 
