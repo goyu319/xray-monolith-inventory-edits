@@ -1213,6 +1213,59 @@ Fmatrix CHudItem::RayTransform()
 	return matrix;
 }
 
+// GOYU: g_goyu_laser_aim. With Bodycam's camera decoupling the gun swings across the screen, but the stock
+// HUD-to-world conversion (hud_to_world: a linear map that ignores the perspective divide) puts the shot back near
+// the screen centre, so the shot lands away from where the gun and its laser point. This aims the shot through the
+// screen point where the barrel line, drawn with the HUD projection, appears far ahead - where the laser dot is.
+int g_goyu_laser_aim = 1;
+
+static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start, Fvector& world_dir)
+{
+	Fvector far_hud;
+	far_hud.mad(hud_barrel.c, hud_barrel.k, 50.f);
+
+	Fvector view;
+	Device.mView.transform_tiny(view, far_hud);
+	if (view.z <= 0.05f)
+		return false;
+	Fvector4 clip;
+	Device.mProjectHud.transform(clip, view);
+	if (!_valid(clip.x) || !_valid(clip.y) || clip.w <= 0.f)
+		return false;
+	if (fis_zero(Device.mProject._11) || fis_zero(Device.mProject._22))
+		return false;
+
+	// The scene ray through that screen point.
+	Fvector sight_view;
+	sight_view.set(clip.x / Device.mProject._11, clip.y / Device.mProject._22, 1.f);
+	Fvector sight;
+	Device.mInvView.transform_dir(sight, sight_view);
+	if (fis_zero(sight.square_magnitude()))
+		return false;
+	sight.normalize();
+
+	const Fvector eye = Device.vCameraPosition;
+	SPickParam pick(CDB::OPT_CULL | CDB::OPT_ONLYFIRST);
+	pick.InitPick();
+	pick.defs.start = eye;
+	pick.defs.dir = sight;
+	float range = pick.defs.range;
+	if (HUD().DoPick(pick) && pick.result.range > 0.5f)
+		range = pick.result.range;
+
+	Fvector target;
+	target.mad(eye, sight, range);
+	Fvector dir;
+	dir.sub(target, world_start);
+	if (fis_zero(dir.square_magnitude()))
+		return false;
+	dir.normalize();
+	if (!_valid(dir))
+		return false;
+	world_dir = dir;
+	return true;
+}
+
 void CHudItem::Ray(SPickParam& pp)
 {
 	const CActor* pActor = Actor();
@@ -1323,6 +1376,14 @@ void CHudItem::Ray(SPickParam& pp)
 	// Trace from the resulting transform
 	pp.defs.start = matrix.c;
 	pp.defs.dir = matrix.k;
+
+	// GOYU: the shot follows the laser while the gun swings (see goyu_laser_aim)
+	if (g_goyu_laser_aim && GetHUDmode() && HUD().AimposActive() && smart_cast<CWeapon*>(&object()))
+	{
+		Fvector dir;
+		if (goyu_laser_aim(pp.barrel_matrix, pp.defs.start, dir))
+			pp.defs.dir = dir;
+	}
 }
 
 void CHudItem::UpdatePick()
