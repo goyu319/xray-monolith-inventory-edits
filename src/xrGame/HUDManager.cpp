@@ -366,10 +366,7 @@ bool CHUDManager::AimposActive()
 	if (!pWeapon)
 		return psActorFlags.test(AF_AIMPOS);
 
-	// GOYU: g_goyu_force_aimpos ignores a weapon's own "aimpos = false", which sends the shot to the screen
-	// centre while Bodycam swings the gun and its laser away from it.
-	extern int g_goyu_force_aimpos;
-	if (!pWeapon->GetAimpos() && !g_goyu_force_aimpos)
+	if (!pWeapon->GetAimpos())
 		return false;
 
 	// Firepos is active if a setting matches its respective zoom state

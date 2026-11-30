@@ -1213,98 +1213,6 @@ Fmatrix CHudItem::RayTransform()
 	return matrix;
 }
 
-// GOYU: g_goyu_laser_aim. The HUD (arms, gun, laser) is drawn with Device.mViewHud, the view taken at the start
-// of the frame, while Bodycam's camera decoupling then replaces Device.mView with its lagging camera for the scene.
-// The stock conversion maps the barrel through Device.mView, so with the gun swung away the shot did not go where
-// the gun and its laser are drawn. This aims the shot through the screen point where the barrel line appears far
-// ahead in the HUD as drawn (mViewHud + mProjectHud) - where the laser dot is. 2 also logs it once a second.
-int g_goyu_laser_aim = 0; // off: the drawn-barrel projection below is wrong (HUD-space items); kept for diagnostics
-
-static void goyu_laser_aim_note(LPCSTR reason)
-{
-	if (g_goyu_laser_aim != 2)
-		return;
-	static u32 next_note = 0;
-	if (Device.dwTimeGlobal < next_note)
-		return;
-	next_note = Device.dwTimeGlobal + 1000;
-	Msg("[GOYU laser aim] skipped: %s", reason);
-}
-
-static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start, Fvector& world_dir)
-{
-	Fvector far_hud;
-	far_hud.mad(hud_barrel.c, hud_barrel.k, 50.f);
-
-	Fvector view;
-	Device.mViewHud.transform_tiny(view, far_hud);
-	if (view.z <= 0.05f)
-	{
-		goyu_laser_aim_note("barrel line behind the HUD camera");
-		return false;
-	}
-	Fvector4 clip;
-	Device.mProjectHud.transform(clip, view);
-	if (!_valid(clip.x) || !_valid(clip.y) || clip.w <= 0.f)
-	{
-		goyu_laser_aim_note("HUD projection invalid");
-		return false;
-	}
-	if (fis_zero(Device.mProject._11) || fis_zero(Device.mProject._22))
-	{
-		goyu_laser_aim_note("scene projection invalid");
-		return false;
-	}
-
-	// The scene ray through that screen point.
-	Fvector sight_view;
-	sight_view.set(clip.x / Device.mProject._11, clip.y / Device.mProject._22, 1.f);
-	Fvector sight;
-	Device.mInvView.transform_dir(sight, sight_view);
-	if (fis_zero(sight.square_magnitude()))
-		return false;
-	sight.normalize();
-
-	const Fvector eye = Device.vCameraPosition;
-	SPickParam pick(CDB::OPT_CULL | CDB::OPT_ONLYFIRST);
-	pick.InitPick();
-	pick.defs.start = eye;
-	pick.defs.dir = sight;
-	float range = pick.defs.range;
-	if (HUD().DoPick(pick) && pick.result.range > 0.5f)
-		range = pick.result.range;
-
-	Fvector target;
-	target.mad(eye, sight, range);
-	Fvector dir;
-	dir.sub(target, world_start);
-	if (fis_zero(dir.square_magnitude()))
-		return false;
-	dir.normalize();
-	if (!_valid(dir))
-		return false;
-	if (g_goyu_laser_aim == 2)
-	{
-		static u32 next_log = 0;
-		if (Device.dwTimeGlobal >= next_log)
-		{
-			next_log = Device.dwTimeGlobal + 1000;
-			Fvector stock_view;
-			Device.mView.transform_tiny(stock_view, far_hud);
-			Fvector4 stock_clip;
-			Device.mProjectHud.transform(stock_clip, stock_view);
-			const bool same_view = Device.mViewHud.c.similar(Device.mView.c, 0.0001f)
-				&& Device.mViewHud.k.similar(Device.mView.k, 0.0001f);
-			Fvector stock_dir = world_dir;
-			Msg("[GOYU laser aim] laser ndc(hud view) %.3f %.3f | ndc(scene view) %.3f %.3f | views %s | range %.1f | aimpos %d | turn %.2f deg",
-				clip.x, clip.y, stock_clip.x, stock_clip.y, same_view ? "same" : "differ", range,
-				HUD().AimposActive() ? 1 : 0, rad2deg(acosf(_min(1.f, _max(-1.f, stock_dir.dotproduct(dir))))));
-		}
-	}
-	world_dir = dir;
-	return true;
-}
-
 void CHudItem::Ray(SPickParam& pp)
 {
 	const CActor* pActor = Actor();
@@ -1415,30 +1323,6 @@ void CHudItem::Ray(SPickParam& pp)
 	// Trace from the resulting transform
 	pp.defs.start = matrix.c;
 	pp.defs.dir = matrix.k;
-
-	// GOYU: the shot follows the laser while the gun swings (see goyu_laser_aim). Also when the barrel-aim option
-	// (g_aimpos / the weapon's aimpos) is off, which otherwise sends the shot to the screen centre.
-	if (g_goyu_laser_aim)
-	{
-		if (!GetHUDmode())
-			goyu_laser_aim_note("not first person");
-		else if (!smart_cast<CWeapon*>(&object()))
-			goyu_laser_aim_note("not a weapon");
-		else
-		{
-			// The barrel as drawn: with aimpos off, ApplyAimModifiers has already turned pp.barrel_matrix to the
-			// screen centre.
-			Fmatrix drawn;
-			if (!smart_cast<CWeapon*>(&object())->GoyuDrawnBarrel(drawn))
-				goyu_laser_aim_note("no drawn barrel");
-			else
-			{
-				Fvector dir;
-				if (goyu_laser_aim(drawn, pp.defs.start, dir))
-					pp.defs.dir = dir;
-			}
-		}
-	}
 }
 
 void CHudItem::UpdatePick()
