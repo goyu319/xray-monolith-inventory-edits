@@ -4140,6 +4140,19 @@ u32 CWeapon::Cost() const
 	return res;
 }
 
+bool CWeapon::GoyuDrawnBarrel(Fmatrix& matrix)
+{
+	if (!GetHUDmode())
+		return false;
+	attachable_hud_item* hi = HudItemData();
+	if (!hi || !hi->m_model)
+		return false;
+	matrix = hi->m_item_transform;
+	matrix.mulB_43(hi->m_model->LL_GetTransform(hi->m_measures.m_fire_bone));
+	matrix.mulB_43(Fmatrix().translate(hi->m_measures.m_fire_point_offset));
+	return _valid(matrix);
+}
+
 Fmatrix CWeapon::RayTransform()
 {
 	attachable_hud_item* hi = HudItemData();

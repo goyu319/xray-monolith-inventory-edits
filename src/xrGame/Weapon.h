@@ -627,6 +627,8 @@ private:
 public:
 	bool GetFirepos() { return m_firepos; }
 	bool GetAimpos() { return m_aimpos; }
+	// GOYU: the first-person barrel as drawn, before ApplyAimModifiers turns it (HUD space)
+	bool GoyuDrawnBarrel(Fmatrix& matrix);
 	float GetTargetNearWallOffset();
 	float GetTargetHudFov();
 	float GetTargetHudFovWithoutNearWall() override;

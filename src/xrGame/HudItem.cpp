@@ -1220,6 +1220,17 @@ Fmatrix CHudItem::RayTransform()
 // ahead in the HUD as drawn (mViewHud + mProjectHud) - where the laser dot is. 2 also logs it once a second.
 int g_goyu_laser_aim = 1;
 
+static void goyu_laser_aim_note(LPCSTR reason)
+{
+	if (g_goyu_laser_aim != 2)
+		return;
+	static u32 next_note = 0;
+	if (Device.dwTimeGlobal < next_note)
+		return;
+	next_note = Device.dwTimeGlobal + 1000;
+	Msg("[GOYU laser aim] skipped: %s", reason);
+}
+
 static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start, Fvector& world_dir)
 {
 	Fvector far_hud;
@@ -1228,13 +1239,22 @@ static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start
 	Fvector view;
 	Device.mViewHud.transform_tiny(view, far_hud);
 	if (view.z <= 0.05f)
+	{
+		goyu_laser_aim_note("barrel line behind the HUD camera");
 		return false;
+	}
 	Fvector4 clip;
 	Device.mProjectHud.transform(clip, view);
 	if (!_valid(clip.x) || !_valid(clip.y) || clip.w <= 0.f)
+	{
+		goyu_laser_aim_note("HUD projection invalid");
 		return false;
+	}
 	if (fis_zero(Device.mProject._11) || fis_zero(Device.mProject._22))
+	{
+		goyu_laser_aim_note("scene projection invalid");
 		return false;
+	}
 
 	// The scene ray through that screen point.
 	Fvector sight_view;
@@ -1275,8 +1295,10 @@ static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start
 			Device.mProjectHud.transform(stock_clip, stock_view);
 			const bool same_view = Device.mViewHud.c.similar(Device.mView.c, 0.0001f)
 				&& Device.mViewHud.k.similar(Device.mView.k, 0.0001f);
-			Msg("[GOYU laser aim] laser ndc(hud view) %.3f %.3f | ndc(scene view) %.3f %.3f | views %s | range %.1f",
-				clip.x, clip.y, stock_clip.x, stock_clip.y, same_view ? "same" : "differ", range);
+			Fvector stock_dir = world_dir;
+			Msg("[GOYU laser aim] laser ndc(hud view) %.3f %.3f | ndc(scene view) %.3f %.3f | views %s | range %.1f | aimpos %d | turn %.2f deg",
+				clip.x, clip.y, stock_clip.x, stock_clip.y, same_view ? "same" : "differ", range,
+				HUD().AimposActive() ? 1 : 0, rad2deg(acosf(_min(1.f, _max(-1.f, stock_dir.dotproduct(dir))))));
 		}
 	}
 	world_dir = dir;
@@ -1394,12 +1416,28 @@ void CHudItem::Ray(SPickParam& pp)
 	pp.defs.start = matrix.c;
 	pp.defs.dir = matrix.k;
 
-	// GOYU: the shot follows the laser while the gun swings (see goyu_laser_aim)
-	if (g_goyu_laser_aim && GetHUDmode() && HUD().AimposActive() && smart_cast<CWeapon*>(&object()))
+	// GOYU: the shot follows the laser while the gun swings (see goyu_laser_aim). Also when the barrel-aim option
+	// (g_aimpos / the weapon's aimpos) is off, which otherwise sends the shot to the screen centre.
+	if (g_goyu_laser_aim)
 	{
-		Fvector dir;
-		if (goyu_laser_aim(pp.barrel_matrix, pp.defs.start, dir))
-			pp.defs.dir = dir;
+		if (!GetHUDmode())
+			goyu_laser_aim_note("not first person");
+		else if (!smart_cast<CWeapon*>(&object()))
+			goyu_laser_aim_note("not a weapon");
+		else
+		{
+			// The barrel as drawn: with aimpos off, ApplyAimModifiers has already turned pp.barrel_matrix to the
+			// screen centre.
+			Fmatrix drawn;
+			if (!smart_cast<CWeapon*>(&object())->GoyuDrawnBarrel(drawn))
+				goyu_laser_aim_note("no drawn barrel");
+			else
+			{
+				Fvector dir;
+				if (goyu_laser_aim(drawn, pp.defs.start, dir))
+					pp.defs.dir = dir;
+			}
+		}
 	}
 }
 
