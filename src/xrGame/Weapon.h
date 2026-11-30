@@ -623,10 +623,16 @@ private:
 	float m_nearwall_zoomed_range;
 	bool m_firepos;
 	bool m_aimpos;
+	// GOYU: goyu_fire_direction from the HUD section (the barrel in the fire bone's own axes)
+	shared_str m_goyu_fire_dir_sect;
+	Fvector m_goyu_fire_dir{0.f, 0.f, 1.f};
+	bool m_goyu_has_fire_dir = false;
 
 public:
 	bool GetFirepos() { return m_firepos; }
 	bool GetAimpos() { return m_aimpos; }
+	// GOYU: true when the HUD section names the barrel axis of its fire bone (goyu_fire_direction)
+	bool GoyuFireDirection(Fvector& dir);
 	float GetTargetNearWallOffset();
 	float GetTargetHudFov();
 	float GetTargetHudFovWithoutNearWall() override;

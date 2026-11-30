@@ -366,7 +366,10 @@ bool CHUDManager::AimposActive()
 	if (!pWeapon)
 		return psActorFlags.test(AF_AIMPOS);
 
-	if (!pWeapon->GetAimpos())
+	// GOYU: a weapon whose HUD section names its barrel axis (goyu_fire_direction) fires along the barrel even
+	// with aimpos = false - that flag only hid the misaligned axis.
+	Fvector goyu_barrel;
+	if (!pWeapon->GetAimpos() && !pWeapon->GoyuFireDirection(goyu_barrel))
 		return false;
 
 	// Firepos is active if a setting matches its respective zoom state
