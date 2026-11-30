@@ -1218,7 +1218,7 @@ Fmatrix CHudItem::RayTransform()
 // The stock conversion maps the barrel through Device.mView, so with the gun swung away the shot did not go where
 // the gun and its laser are drawn. This aims the shot through the screen point where the barrel line appears far
 // ahead in the HUD as drawn (mViewHud + mProjectHud) - where the laser dot is. 2 also logs it once a second.
-int g_goyu_laser_aim = 1;
+int g_goyu_laser_aim = 0; // off: the drawn-barrel projection below is wrong (HUD-space items); kept for diagnostics
 
 static void goyu_laser_aim_note(LPCSTR reason)
 {
