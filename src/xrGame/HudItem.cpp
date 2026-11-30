@@ -1213,10 +1213,11 @@ Fmatrix CHudItem::RayTransform()
 	return matrix;
 }
 
-// GOYU: g_goyu_laser_aim. With Bodycam's camera decoupling the gun swings across the screen, but the stock
-// HUD-to-world conversion (hud_to_world: a linear map that ignores the perspective divide) puts the shot back near
-// the screen centre, so the shot lands away from where the gun and its laser point. This aims the shot through the
-// screen point where the barrel line, drawn with the HUD projection, appears far ahead - where the laser dot is.
+// GOYU: g_goyu_laser_aim. The HUD (arms, gun, laser) is drawn with Device.mViewHud, the view taken at the start
+// of the frame, while Bodycam's camera decoupling then replaces Device.mView with its lagging camera for the scene.
+// The stock conversion maps the barrel through Device.mView, so with the gun swung away the shot did not go where
+// the gun and its laser are drawn. This aims the shot through the screen point where the barrel line appears far
+// ahead in the HUD as drawn (mViewHud + mProjectHud) - where the laser dot is. 2 also logs it once a second.
 int g_goyu_laser_aim = 1;
 
 static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start, Fvector& world_dir)
@@ -1225,7 +1226,7 @@ static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start
 	far_hud.mad(hud_barrel.c, hud_barrel.k, 50.f);
 
 	Fvector view;
-	Device.mView.transform_tiny(view, far_hud);
+	Device.mViewHud.transform_tiny(view, far_hud);
 	if (view.z <= 0.05f)
 		return false;
 	Fvector4 clip;
@@ -1262,6 +1263,22 @@ static bool goyu_laser_aim(const Fmatrix& hud_barrel, const Fvector& world_start
 	dir.normalize();
 	if (!_valid(dir))
 		return false;
+	if (g_goyu_laser_aim == 2)
+	{
+		static u32 next_log = 0;
+		if (Device.dwTimeGlobal >= next_log)
+		{
+			next_log = Device.dwTimeGlobal + 1000;
+			Fvector stock_view;
+			Device.mView.transform_tiny(stock_view, far_hud);
+			Fvector4 stock_clip;
+			Device.mProjectHud.transform(stock_clip, stock_view);
+			const bool same_view = Device.mViewHud.c.similar(Device.mView.c, 0.0001f)
+				&& Device.mViewHud.k.similar(Device.mView.k, 0.0001f);
+			Msg("[GOYU laser aim] laser ndc(hud view) %.3f %.3f | ndc(scene view) %.3f %.3f | views %s | range %.1f",
+				clip.x, clip.y, stock_clip.x, stock_clip.y, same_view ? "same" : "differ", range);
+		}
+	}
 	world_dir = dir;
 	return true;
 }
