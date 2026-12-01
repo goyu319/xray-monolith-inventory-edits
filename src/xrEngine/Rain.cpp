@@ -17,6 +17,9 @@
 #endif
 
 // Warning: duplicated in dxRainRender
+// GOYU: snd_rain_indoor_volume, the least share of the rain loop kept under a roof (0 = vanilla, which fades it to 10%).
+float ps_rain_indoor_volume = 0.f;
+
 static const int max_desired_items = 2500;
 static const float source_radius = 12.5f;
 static const float source_offset = 20.f; // 40
@@ -251,7 +254,7 @@ void CEffect_Rain::OnFrame()
 		// Fvector sndP;
 		// sndP.mad (Device.vCameraPosition,Fvector().set(0,1,0),source_offset);
 		// snd_Ambient.set_position(sndP);
-		rain_volume = factor * hemi_factor;
+		rain_volume = factor * _max(hemi_factor, ps_rain_indoor_volume);
 		clamp(rain_volume, .1f, 1.f);
 		snd_Ambient.set_volume(rain_volume * rain_volume_mult);
 	}

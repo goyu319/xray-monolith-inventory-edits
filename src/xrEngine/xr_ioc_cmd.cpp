@@ -1286,6 +1286,7 @@ public:
 	}
 };
 
+extern float ps_rain_indoor_volume; // Rain.cpp
 ENGINE_API float psHUD_FOV_def = 0.45f;
 ENGINE_API float psHUD_FOV = psHUD_FOV_def;
 ENGINE_API float psCamAttachedFOV = 83.f;
@@ -1475,6 +1476,7 @@ void CCC_Register()
 	// Sound
 	CMD2(CCC_Float, "snd_volume_eff", &psSoundVEffects);
 	CMD2(CCC_Float, "snd_volume_music", &psSoundVMusic);
+	CMD4(CCC_Float, "snd_rain_indoor_volume", &ps_rain_indoor_volume, 0.f, 1.f);
 	CMD4(CCC_Integer, "snd_direct_stereo", &psSoundDirectStereo, 0, 1);
 	CMD4(CCC_Float, "snd_gain_limit", &psSoundGainLimit, 1.f, 4.f);
 	CMD1(CCC_SND_Restart, "snd_restart");
