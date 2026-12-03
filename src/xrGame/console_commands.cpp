@@ -241,6 +241,7 @@ extern BOOL legs_in_low_crouch;
 extern BOOL g_actor_heavy_breath;
 extern BOOL legs_attach_to_camera;
 extern BOOL legs_render_attachments_shadow;
+extern BOOL legs_shadow_item_pose;
 
 extern BOOL r__actor_shadow_in_demo_record;
 
@@ -3267,6 +3268,7 @@ void CCC_RegisterCommands()
     CMD4(CCC_Integer, "g_actor_heavy_breath", &g_actor_heavy_breath, 0, 1);
     CMD4(CCC_Integer, "g_legs_attach_to_camera", &legs_attach_to_camera, 0, 1);
     CMD4(CCC_Integer, "g_legs_render_attachments_shadow", &legs_render_attachments_shadow, 0, 1);
+    CMD4(CCC_Integer, "g_legs_shadow_item_pose", &legs_shadow_item_pose, 0, 1); // shadow gun stays in the shadow hands
 
     CMD4(CCC_Integer, "r__actor_shadow_in_demo_record", &r__actor_shadow_in_demo_record, 0, 1);
 
