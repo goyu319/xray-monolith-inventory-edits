@@ -2574,6 +2574,15 @@ void CWeapon::OnZoomIn()
 	UpdateSecondVP(); // pip re-evaluate SVP activation on ADS-in
 }
 
+void CWeapon::SetScopeAliveDetector(LPCSTR s)
+{
+	m_zoom_params.m_sUseBinocularVision = s;
+	xr_delete(m_zoom_params.m_pVision);
+
+	if (m_zoom_params.m_sUseBinocularVision.size())
+		m_zoom_params.m_pVision = xr_new<CUIBinocularsVision>(m_zoom_params.m_sUseBinocularVision);
+}
+
 void CWeapon::OnZoomOut()
 {
 	m_zoom_params.m_bIsZoomModeNow = false;
