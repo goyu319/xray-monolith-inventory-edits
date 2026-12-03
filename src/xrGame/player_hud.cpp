@@ -36,6 +36,8 @@ extern ENGINE_API BOOL g_bootComplete;
 extern int g_nearwall;
 
 int ps_hud_ik_compensation = 0;
+float ps_hud_ik_tolerance = .2f;
+float ps_hud_ik_tolerance_threshold = .02f;
 
 player_hud* g_player_hud = NULL;
 int g_blend_move_anims_override = -1;
@@ -1466,10 +1468,19 @@ void player_hud::solve_hand_ik(int arm)
 
 		Fvector direction, pole, normal;
 		direction.sub(target.c, shoulder);
-		const float distance = direction.magnitude();
+		float distance = direction.magnitude();
 		if (distance < EPS_S)
 			return;
 		direction.div(distance);
+		if (ps_hud_ik_tolerance > 0.f && distance + ps_hud_ik_tolerance_threshold > upper + lower)
+		{
+			const float reach = _max(upper + lower - ps_hud_ik_tolerance_threshold, _abs(upper - lower) + EPS_S);
+			const float shift = _min(distance - reach, ps_hud_ik_tolerance);
+			shoulder.mad(direction, shift);
+			if (animation_pole_valid)
+				animation_pole.mad(direction, shift);
+			distance -= shift;
+		}
 		// Use the animated pole directly. Degenerate poses retain the previous bend plane.
 		pole = state.pole;
 		if (animation_pole_valid)
