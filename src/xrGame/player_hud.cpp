@@ -2945,8 +2945,8 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 	{
 	case 0:
 	{
-		if (falloff) set_current_blend_falloff(4, falloff);
 		CBlend* B = m_model->PlayCycle(4, M.mid, mixin);
+		if (falloff) set_current_blend_falloff(4, falloff);
 		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[1] = true;
@@ -2954,8 +2954,8 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 	break;
 	case 1:
 	{
-		if (falloff) set_current_blend_falloff(3, falloff);
 		CBlend* B = m_model_2->PlayCycle(3, M.mid, mixin);
+		if (falloff) set_current_blend_falloff(3, falloff);
 		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[0] = true;
@@ -2963,14 +2963,14 @@ void player_hud::set_hand_pose(u8 hand, LPCSTR sect, LPCSTR anm, float accrue, f
 	break;
 	case 2:
 	{
-		if (falloff) set_current_blend_falloff(4, falloff);
 		CBlend* B = m_model->PlayCycle(4, M.mid, mixin);
+		if (falloff) set_current_blend_falloff(4, falloff);
 		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[1] = true;
 
-		if (falloff) set_current_blend_falloff(3, falloff);
 		B = m_model_2->PlayCycle(3, M.mid, mixin);
+		if (falloff) set_current_blend_falloff(3, falloff);
 		if (accrue && B)
 			B->blendAccrue = accrue;
 		override_hand_pose[0] = true;
@@ -3485,8 +3485,6 @@ void player_hud::re_sync_hand(bool left, float accrue, float falloff)
 {
 	IKinematicsAnimated* target = left ? m_model_2 : m_model;
 
-	if (falloff) set_current_blend_falloff(left ? 3 : 4, falloff);
-
 	// PlayCycle may update tracks and retire source blends; snapshot before creating any.
 	struct SourceBlend
 	{
@@ -3512,6 +3510,8 @@ void player_hud::re_sync_hand(bool left, float accrue, float falloff)
 		if (accrue)
 			blend->blendAccrue = accrue;
 	}
+
+	if (falloff) set_current_blend_falloff(left ? 3 : 4, falloff);
 }
 
 //set cycle time (0...1) part: 0 = root; 1 = left hand; 2 = right hand
