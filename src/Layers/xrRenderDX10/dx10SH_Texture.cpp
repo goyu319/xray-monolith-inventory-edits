@@ -957,6 +957,7 @@ void CTexture::Load()
     PainterBloodTextureSource::publish(&painter_blood_snapshot, pSurface, m_pSRView, cName.c_str());
 #endif
 	PostLoad();
+	dwLoadedFrame = RDEVICE.dwFrame;
 	flags.bLoading = false;
 	flags.bLoaded = true;
 }

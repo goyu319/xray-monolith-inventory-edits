@@ -149,6 +149,7 @@ public: //	Public class members (must be encapsulated furthur)
     PainterBloodTextureSource::SnapshotSlot painter_blood_snapshot; // nonblocking capture of immutable loader result
 #endif
     u32 dwLastUsedFrame = 0; // frame index of last Apply() call — used for eviction
+    u32 dwLoadedFrame = 0; // GOYU: frame the last Load() finished, so a just-loaded staging texture is not evicted at once
     u32 dwLastUsedTime = 0; // Device.dwTimeGlobal of last Apply() call, used by VRAM pressure relief
 
     // Phase 0 accounting: true bytes of the created 2D resource at its actual mip count/LOD,

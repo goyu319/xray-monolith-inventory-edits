@@ -790,6 +790,8 @@ void CResourceManager::EvictStalledTextures() {
       I = m_textures.begin();
   }
 
+  u32 goyu_staging_evicted = 0;
+  u64 goyu_staging_bytes = 0;
   u32 scanned = 0;
   for (; I != m_textures.end() && scanned < batch_size; ++I, ++scanned) {
     CTexture *tex = I->second;
@@ -825,7 +827,13 @@ void CResourceManager::EvictStalledTextures() {
 #endif // DEBUG
       continue;
     }
-    if (tex->dwReference.load(std::memory_order_relaxed) > 1) {
+    // GOYU (2026-12-08): a staging texture (system RAM, never drawn since it loaded) may go even while a
+    // shader still names it: Unload() points its bind at apply_load, so a later draw reloads it on a
+    // worker (one frame without it under r__tex_nowait). Items in bags, NPC gear never seen and the
+    // like held 12 GB of RAM in the Great Swamp (5,500 textures), which paged the game to 3 fps.
+    const bool idle_staging = tex->flags.bLoadedAsStaging &&
+        cur_frame - tex->dwLoadedFrame >= max_age && cur_frame - tex->dwLastUsedFrame >= max_age;
+    if (!idle_staging && tex->dwReference.load(std::memory_order_relaxed) > 1) {
 #ifdef DEBUG
       u32 refs = tex->dwReference.load(std::memory_order_relaxed);
       if (refs > 2)
@@ -844,6 +852,10 @@ void CResourceManager::EvictStalledTextures() {
 #ifdef DEBUG
     evicted_kb += tex->flags.MemoryUsage / 1024;
 #endif // DEBUG
+    if (idle_staging) {
+      ++goyu_staging_evicted;
+      goyu_staging_bytes += tex->TrueBytes ? tex->TrueBytes : tex->flags.MemoryUsage;
+    }
     tex->Unload();
 #ifdef DEBUG
     evicted++;
@@ -853,6 +865,10 @@ void CResourceManager::EvictStalledTextures() {
   s_evict_cursor = (I != m_textures.end()) ? xr_string(I->first) : xr_string();
 
   creationGuard.Leave();
+
+  if (goyu_staging_evicted)
+    Msg("* [TexEvict] released %u idle staging textures (%llu MB of RAM)", goyu_staging_evicted,
+        goyu_staging_bytes / (1024ull * 1024ull));
 
 #ifdef DEBUG
   Msg("* [TexEvict] frame=%u total=%u scanned=%u evicted=%u skip_user=%u "
