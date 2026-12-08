@@ -382,6 +382,14 @@ void dxRenderDeviceRender::ResourcesGetMemoryUsage(u32& m_base, u32& c_base, u32
 		Resources->_GetMemoryUsage(m_base, c_base, m_lmaps, c_lmaps);
 }
 
+void dxRenderDeviceRender::ResourcesGetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count)
+{
+    loaded = staging = 0; loaded_count = staging_count = 0;
+    xrCriticalSectionGuard g(resources_lock);
+	if (Resources)
+		Resources->_GetTextureBytes(loaded, staging, loaded_count, staging_count);
+}
+
 void dxRenderDeviceRender::ResourcesStoreNecessaryTextures()
 {
 	dxRenderDeviceRender::Instance().Resources->StoreNecessaryTextures();

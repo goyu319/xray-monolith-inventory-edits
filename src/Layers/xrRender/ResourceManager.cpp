@@ -699,6 +699,28 @@ void CResourceManager::_GetMemoryUsage(u32& m_base, u32& c_base, u32& m_lmaps, u
 	}
 }
 
+// GOYU memdiag (2026-12-08): the [TexRes] load summary's counts, on demand and 64-bit.
+void CResourceManager::_GetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count)
+{
+	loaded = staging = 0; loaded_count = staging_count = 0;
+#if defined(USE_DX10) || defined(USE_DX11)
+	xrCriticalSectionGuard guard(creationGuard);
+#endif
+	for (const auto& entry : m_textures)
+	{
+		const CTexture* T = entry.second;
+		if (!T || !T->flags.bLoaded)
+			continue;
+#if defined(USE_DX10) || defined(USE_DX11)
+		const u64 bytes = T->TrueBytes ? T->TrueBytes : T->flags.MemoryUsage;
+		if (T->flags.bLoadedAsStaging) { staging += bytes; ++staging_count; continue; }
+#else
+		const u64 bytes = T->flags.MemoryUsage;
+#endif
+		loaded += bytes; ++loaded_count;
+	}
+}
+
 void CResourceManager::_DumpMemoryUsage()
 {
 	xr_multimap<u32, std::pair<u32, shared_str>> mtex;

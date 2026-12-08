@@ -317,8 +317,36 @@ CLevel::CLevel() :
 
 extern CAI_Space* g_ai_space;
 
+// GOYU memdiag (2026-12-08): one line of where the process memory sits, at level destroy and every 30 s in game.
+// A save loaded mid-game nearly doubled the private bytes (15 GB -> 30-36 GB, paging, 3 fps, scheduler crashes).
+u64 GoyuPainterResidentAssetBytes(u32* count); // PainterVoxelLive_impl.h
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
+void GoyuMemDiag(const char* tag)
+{
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc));
+    u64 tex = 0, staging = 0;
+    u32 tex_count = 0, staging_count = 0;
+    if (Device.m_pRender)
+        Device.m_pRender->ResourcesGetTextureBytes(tex, staging, tex_count, staging_count);
+    int lua_kb = -1;
+    if (ai().script_engine().lua())
+        lua_kb = lua_gc(ai().script_engine().lua(), LUA_GCCOUNT, 0);
+    const u32 client_objects = g_pGameLevel ? Level().Objects.o_count() : 0;
+    const u32 alife_objects = ai().get_alife() ? u32(ai().alife().objects().objects().size()) : 0;
+    u32 painter_count = 0;
+    const u64 painter = GoyuPainterResidentAssetBytes(&painter_count);
+    const u64 mb = 1024ull * 1024ull;
+    Msg("[GOYU memdiag] %s private=%llu MB working_set=%llu MB | textures=%u (%llu MB) staging=%u (%llu MB) | lua=%d MB | client_objects=%u alife_objects=%u | painter_assets=%u (%llu MB)",
+        tag, u64(pmc.PrivateUsage) / mb, u64(pmc.WorkingSetSize) / mb, tex_count, tex / mb, staging_count, staging / mb,
+        lua_kb < 0 ? -1 : lua_kb / 1024, client_objects, alife_objects, painter_count, painter / mb);
+}
+
 CLevel::~CLevel()
 {
+    GoyuMemDiag("level_destroy_begin");
     PROF_EVENT("CLevel::~CLevel");
     painter_burn_host::releaseWorld(PainterWorldCookie());
     PainterStopSpawnPrefetch();
@@ -414,6 +442,7 @@ CLevel::~CLevel()
         StopSaveDemo();
     }
     deinit_compression();
+    GoyuMemDiag("level_destroy_end");
 }
 
 shared_str CLevel::name() const
@@ -1083,6 +1112,15 @@ void PainterSpawnFrameFlush(u32 current_frame); // Level_network_spawn.cpp (R11 
 void CLevel::OnFrame()
 {
 	PROF_EVENT("CLevel::OnFrame()");
+	{
+		static u32 goyu_memdiag_next = 0;
+		if (!Device.dwPrecacheFrame && Device.dwTimeGlobal >= goyu_memdiag_next)
+		{
+			const bool first = goyu_memdiag_next == 0 || Device.dwTimeGlobal - goyu_memdiag_next > 60000;
+			goyu_memdiag_next = Device.dwTimeGlobal + 30000;
+			GoyuMemDiag(first ? "in_game_first" : "in_game");
+		}
+	}
 	PainterSpawnFrameFlush(Device.dwFrame);
 	painter_hit_main::flush_volley(Device.dwFrame);
     painter_flight_perf::flush(Device.dwFrame);

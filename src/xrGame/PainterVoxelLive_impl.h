@@ -1752,3 +1752,9 @@ bool painter_sever_hold_active(u16 id)
     auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(id));
     return npc&&npc->character_physics_support()&&npc->character_physics_support()->PainterHoldActive();
 }
+// GOYU memdiag (2026-12-08): prepared Painter body data still held, for [GOYU memdiag].
+u64 GoyuPainterResidentAssetBytes(u32* count)
+{
+    if(count)*count=u32(painter_voxel_native::model_assets.size());
+    return painter_voxel_native::resident_asset_bytes();
+}
