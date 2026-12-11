@@ -1,4 +1,5 @@
 #include "DlssD3D11.h"
+#include <cstdio>
 #include "../../../../sdk/DLSS/include/nvsdk_ngx.h"
 #include "../../../../sdk/DLSS/include/nvsdk_ngx_helpers.h"
 
@@ -197,7 +198,25 @@ bool D3D11Backend::Evaluate(const Frame& frame)
     if (!Ready()) return false;
     if (!Validate(frame))
     {
-        if (m_log) m_log("Invalid DLSS input resources; disabling until render-target reset", unsigned(E_INVALIDARG));
+        if (m_log)
+        {
+            // GOYU 2026-12-11: say which input failed and how it looks
+            char detail[512];
+            int n = sprintf_s(detail, "Invalid DLSS input (render %ux%u, output %p, jitter %.3f %.3f, dt %.3f):", m_render.width, m_render.height, (void*)m_output.Get(), double(frame.jitter.x), double(frame.jitter.y), double(frame.deltaMilliseconds));
+            const char* names[3] = {"color", "depth", "motion"};
+            ID3D11Texture2D* inputs[3] = {frame.color, frame.depth, frame.motion};
+            for (int k = 0; k < 3 && n > 0 && n < int(sizeof(detail)); ++k)
+            {
+                if (!inputs[k]) { n += sprintf_s(detail + n, sizeof(detail) - n, " %s=null", names[k]); continue; }
+                D3D11_TEXTURE2D_DESC d; inputs[k]->GetDesc(&d);
+                ComPtr<ID3D11Device> dev; inputs[k]->GetDevice(&dev);
+                n += sprintf_s(detail + n, sizeof(detail) - n, " %s=%ux%u fmt%u s%u a%u bind%x dev%d%s", names[k], d.Width, d.Height,
+                    unsigned(d.Format), d.SampleDesc.Count, d.ArraySize, d.BindFlags, int(dev.Get() == m_device.Get()),
+                    inputs[k] == m_output.Get() ? " ==output" : "");
+            }
+            m_log(detail, unsigned(E_INVALIDARG));
+            m_log("Invalid DLSS input resources; disabling until render-target reset", unsigned(E_INVALIDARG));
+        }
         m_failed = true;
         m_history.Invalidate();
         return false;
