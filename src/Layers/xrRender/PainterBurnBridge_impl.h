@@ -281,7 +281,8 @@ constexpr UINT W=128,H=256,D=64; // = PB_BAKE_SIZE in painter_burn_recession.h
 struct Job {std::shared_ptr<PainterBurnActorBinding> actor;ref_texture pages,data,field;std::array<float,4> meta;u64 revision=0;const void* bank=nullptr;painter_burn::OwnerKey owner{};};
 inline std::vector<Job>& jobs(){static std::vector<Job> v;return v;}
 struct Program {SCS* cs=nullptr;ref_ctable table;bool tried=false;ID3D11Device* device=nullptr;};
-inline Program& program(){static Program p;return p;}
+// GOYU 2026-12-12: never destroyed: at exit its ref_ctable outlived the resource manager and crashed in ~R_constant_table
+inline Program& program(){static Program& p=*new Program;return p;}
 // the bake's program, compiled the renderer's way but not through the resource manager (which ends the game on a failure)
 inline bool ready(){
     auto& p=program();
