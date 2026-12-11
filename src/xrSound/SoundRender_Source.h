@@ -17,37 +17,22 @@ public:
 	float fTimeTotal;
 	u32 dwBytesTotal;
 
-	WAVEFORMATEX m_wformat;
+	WAVEFORMATEX m_wformat; // what the cache holds: always kOutputRate
+	u32 m_file_rate; // the OGG's own rate: resampled to kOutputRate as it is decoded when it differs
 
 	float m_fBaseVolume;
 	float m_fMinDist;
 	float m_fMaxDist;
 	float m_fMaxAIDist;
 	u32 m_uGameType;
-
-	// What LoadWave reads from the ogg; i_create_all_sources keeps it in a disk cache
-	struct header
-	{
-		u32 bytes_total;
-		float time_total;
-		float base_volume;
-		float min_dist;
-		float max_dist;
-		float max_ai_dist;
-		u32 game_type;
-		u32 channels;
-	};
 private:
 	void i_decompress_fr(OggVorbis_File* ovf, char* dest, u32 size);
-	bool LoadWave(LPCSTR name);
-	void set_format(u16 channels);
+	bool LoadWave(LPCSTR name, bool prefetch);
 public:
 	CSoundRender_Source();
 	~CSoundRender_Source();
 
-	void load(LPCSTR name);
-	void load(LPCSTR name, LPCSTR path, const header& h);
-	header get_header() const;
+	bool load(LPCSTR name, bool prefetch = false);
 	void unload();
 	void decompress(u32 line, OggVorbis_File* ovf);
 

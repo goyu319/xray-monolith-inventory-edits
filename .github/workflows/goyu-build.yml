@@ -80,7 +80,7 @@ jobs:
           if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing required file: $source" }
           Copy-Item -LiteralPath $source -Destination ./stage/bin/
         }
-        foreach ($dll in @("tbb12.dll", "tbbmalloc.dll")) {
+        foreach ($dll in @("tbb12.dll", "tbbmalloc.dll", "phonon.dll")) {
           Copy-Item -LiteralPath "./sdk/binaries/$dll" -Destination ./stage/bin/
         }
     - uses: actions/upload-artifact@v4.6.0
@@ -106,7 +106,7 @@ jobs:
     - name: Check package
       run: |
         $ErrorActionPreference = "Stop"
-        foreach ($file in @("bin/AnomalyDX12.exe", "bin/AnomalyDX12.pdb", "bin/tbb12.dll", "bin/tbbmalloc.dll", "db/mods/00_modded_exes_gamedata.db0")) {
+        foreach ($file in @("bin/AnomalyDX12.exe", "bin/AnomalyDX12.pdb", "bin/tbb12.dll", "bin/tbbmalloc.dll", "bin/phonon.dll", "db/mods/00_modded_exes_gamedata.db0")) {
           if (!(Test-Path -LiteralPath (Join-Path ./package $file) -PathType Leaf)) { throw "Missing required file: $file" }
         }
         @{ commit = $env:GITHUB_SHA; base = "v0.5.1-dev" } | ConvertTo-Json | Set-Content ./package/build-manifest.json -Encoding utf8

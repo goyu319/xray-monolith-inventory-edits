@@ -8,6 +8,7 @@
 #include "profiler.h"
 #include "IKLimbsController.h"
 #include "GameObject.h"
+#include "../xrSound/steam_audio.h"
 #include "../../xrServerEntities/script_engine.h"
 
 #ifdef	DEBUG
@@ -224,13 +225,13 @@ void CStepManager::update(bool b_hud_view)
 							if (const ::luabind::functor<bool>* funct = actor_footstep_callback())
 							{
 								if ((*funct)(*mt->m_Name, m_step_info.params.step[i].power, b_hud_view))
-									m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view);
+									m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view, get_foot_position(ELegType(i)));
 							}
 						}
 					}
 					else
 					{
-						m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view);
+						m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view, get_foot_position(ELegType(i)));
                      object->FootStepCallback(m_step_info.params.step[i].power, b_play_sound, is_on_ground(), b_hud_view);
 					}	
 				}
@@ -291,7 +292,9 @@ void CStepManager::update(bool b_hud_view)
 //////////////////////////////////////////////////////////////////////////
 Fvector CStepManager::get_foot_position(ELegType leg_type)
 {
-	R_ASSERT2(m_foot_bones[leg_type] != BI_NONE, "foot bone had not been set");
+	// Asked for every step sound; a model may lack a leg's bone.
+	if (m_foot_bones[leg_type] == BI_NONE)
+		return m_object->Position();
 
 	IKinematics* pK = smart_cast<IKinematics*>(m_object->Visual());
 	const Fmatrix& bone_transform = pK->LL_GetBoneInstance(m_foot_bones[leg_type]).mTransform;
@@ -346,13 +349,13 @@ float CStepManager::get_blend_time()
 }
 
 void CStepManager::material_sound::play_next(SGameMtlPair* mtl_pair, CEntityAlive* object, float volume,
-                                             bool b_hud_mode)
+                                             bool b_hud_mode, Fvector foot)
 {
 	if (mtl_pair->StepSounds.empty())
 		return;
 
-	Fvector sound_pos = object->Position();
-	sound_pos.y += 0.5;
+	// GOYU: at the foot that stepped (Steam Audio port); the player's own go through Steam Audio when it renders world sounds
+	Fvector sound_pos = foot;
 
 	if (last_mtl_pair != mtl_pair || m_last_step_sound_played == u8(-1))
 	{
@@ -372,11 +375,12 @@ void CStepManager::material_sound::play_next(SGameMtlPair* mtl_pair, CEntityAliv
 	// GOYU: everyone but the player, times snd_npc_step_volume
 	if (object->ID() != 0)
 		vol *= g_goyu_npc_step_volume;
-	if (b_hud_mode)
+	const bool flat = b_hud_mode && !SteamAudio::RendersWorldSounds();
+	if (flat)
 		sound_pos.set(0, 0, 0);
 
 	mtl_pair->StepSounds[m_last_step_sound_played].play_no_feedback(object,
-	                                                                b_hud_mode ? sm_2D : 0,
+	                                                                flat ? sm_2D : 0,
 	                                                                0,
 	                                                                &sound_pos,
 	                                                                &vol);

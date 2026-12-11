@@ -3,12 +3,14 @@
 
 #include "SoundRender_CoreA.h"
 #include "SoundRender_TargetA.h"
+#include "steam_audio.h"
 #include "SoundRender_Environment.h"
 
-#include "xrEngine/pure.h"
-#include "xrEngine/XR_IOConsole.h"
+#include "../xrEngine/pure.h"
+#include "../xrEngine/XR_IOConsole.h"
 
 #include <AL/efx.h>
+#include <AL/alext.h>
 
 BOOL reverb_overwrite = FALSE;
 
@@ -75,70 +77,38 @@ void CSoundRender_CoreA::DestroyEffect()
 		alDeleteAuxiliaryEffectSlots(1, &slot);
 	if (effect && alDeleteEffects)
 		alDeleteEffects(1, &effect);
-
-	slot = 0;
-	effect = 0;
+	slot = effect = 0;
 	m_is_supported = false;
 }
 
 void CSoundRender_CoreA::LoadEffect()
 {
 	DestroyEffect();
-
 	if (!psSoundFlags.test(ss_EFX))
 	{
 		Msg("SOUND: OpenAL: EFX disabled");
 		return;
 	}
-
-	if (!pDevice || !alcIsExtensionPresent(pDevice, "ALC_EXT_EFX"))
+	if (!alcIsExtensionPresent(pDevice, "ALC_EXT_EFX") || !alGenEffects || !alGenAuxiliaryEffectSlots)
 	{
-		Msg("SOUND: OpenAL: EFX extension is unavailable");
+		Msg("SOUND: OpenAL: EFX unavailable");
 		return;
 	}
-
-	const bool functions_ready = alGenEffects && alDeleteEffects && alEffecti && alEffectf && alEffectfv &&
-		alGetEffecti && alGetEffectf && alGetEffectfv && alGenAuxiliaryEffectSlots &&
-		alDeleteAuxiliaryEffectSlots && alAuxiliaryEffectSloti && alAuxiliaryEffectSlotf;
-	if (!functions_ready)
-	{
-		Msg("SOUND: OpenAL: EFX entry points are incomplete");
-		return;
-	}
-
 	alGetError();
 	alGenEffects(1, &effect);
-	ALenum error = alGetError();
-	if (error != AL_NO_ERROR || !effect)
+	if (alGetError() != AL_NO_ERROR || !effect || !load_reverb(effect, &reverbs[0]))
 	{
-		Msg("SOUND: OpenAL: Failed to create EFX effect: %s", alGetString(error));
-		if (effect)
-			alDeleteEffects(1, &effect);
-		effect = 0;
+		Msg("SOUND: OpenAL: Failed to initialize reverb effect");
+		DestroyEffect();
 		return;
 	}
-
-	if (!load_reverb(effect, &reverbs[0]))
-	{
-		Msg("SOUND: OpenAL: Failed to configure EFX reverb");
-		alDeleteEffects(1, &effect);
-		effect = 0;
-		return;
-	}
-
 	alGenAuxiliaryEffectSlots(1, &slot);
-	error = alGetError();
-	if (error != AL_NO_ERROR || !slot)
+	if (alGetError() != AL_NO_ERROR || !slot)
 	{
-		Msg("SOUND: OpenAL: Failed to initialize EFX slot: %s", alGetString(error));
-		if (slot)
-			alDeleteAuxiliaryEffectSlots(1, &slot);
-		alDeleteEffects(1, &effect);
-		effect = 0;
-		slot = 0;
+		Msg("SOUND: OpenAL: Failed to initialize reverb slot");
+		DestroyEffect();
 		return;
 	}
-
 	m_is_supported = true;
 	Msg("SOUND: OpenAL: EFX supported");
 }
@@ -286,9 +256,7 @@ void CSoundRender_CoreA::get_listener(CSoundRender_Environment& env)
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_HFREFERENCE, &env.HFReference));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LFREFERENCE, &env.LFReference));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, &env.RoomRolloffFactor));
-	ALint decay_hf_limit = 0;
-	A_CHK(alGetEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, &decay_hf_limit));
-	env.DecayHFLimit = decay_hf_limit;
+	A_CHK(alGetEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, &env.DecayHFLimit));
 }
 
 void  CSoundRender_CoreA::_restart()
@@ -320,12 +288,10 @@ void CSoundRender_CoreA::default_device_changed()
     if (!pDeviceList)
         return;
 
-	const bool follows_default = _stricmp(snd_device_name.c_str(), pDeviceList->GetDefaultDeviceName()) == 0;
-	if (!follows_default)
-		return;
+    if (pDeviceList->GetNumDevices() == 0)
+        return;
 
-	pDeviceList->Enumerate();
-	if (pDeviceList->GetNumDevices() != 0)
+    if (_stricmp(snd_device_name.c_str(), pDeviceList->GetDefaultDeviceName()) == 0)
     {
         Msg("SOUND: Default device changed, switching to new default device");
         switch_device(pDeviceList->GetDefaultDeviceName());
@@ -365,8 +331,9 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 		return;
 	}
 
+	std::lock_guard<std::recursive_mutex> render(render_mutex); // targets and OpenAL are the render's
 	bReady = false;
-	pause_emitters(true);
+	SteamAudio::Shutdown(); // Steam Audio stops whole for the switch and starts again on the next update (steam_audio.cpp)
 
 	for (u32 it = 0; it < s_targets.size(); it++)
 	{
@@ -396,7 +363,6 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 	LoadEffect();
 
 	restart_emitters();
-	pause_emitters(false);
 	bReady = true;
 
 	Msg("SOUND: Switched to device: %s", deviceDesc.name);
@@ -554,8 +520,26 @@ void CSoundRender_CoreA::set_master_volume(float f)
 	}
 }
 
+bool CSoundRender_CoreA::get_output_loudness(float& momentary, float& short_term, float& peak)
+{
+	if (!bPresent || !pDevice)
+		return false;
+	// Device independent: alcGetProcAddress reads the static ALC function table.
+	static const auto get_loudness = FUNCTION_CAST(LPALCGETOUTPUTLOUDNESSDMN,
+		alcGetProcAddress(nullptr, "alcGetOutputLoudnessDMN"));
+	ALCfloat values[3];
+	if (!get_loudness || get_loudness(pDevice, values) != ALC_TRUE)
+		return false;
+	momentary = values[0];
+	short_term = values[1];
+	peak = values[2];
+	return true;
+}
+
 void CSoundRender_CoreA::_clear()
 {
+	stop_audio_thread(); // before the targets, the emitters and OpenAL go
+	SteamAudio::Shutdown(); // Steam Audio threads, before the OpenAL context goes (steam_audio.cpp)
 	inherited::_clear();
 	// remove targets
 	CSoundRender_Target* T = nullptr;
@@ -565,16 +549,13 @@ void CSoundRender_CoreA::_clear()
 		T->_destroy();
 		xr_delete(T);
 	}
-	s_targets.clear_not_free();
 	DestroyEffect();
 	// Reset the current context to NULL.
-	alcMakeContextCurrent(nullptr);
+	alcMakeContextCurrent(NULL);
 	// Release the context and the device.
-	if (pContext)
-		alcDestroyContext(pContext);
+	alcDestroyContext(pContext);
 	pContext = nullptr;
-	if (pDevice)
-		alcCloseDevice(pDevice);
+	alcCloseDevice(pDevice);
 	pDevice = nullptr;
 	xr_delete(pDeviceList);
 }
@@ -585,15 +566,14 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 	inherited::update_listener(P, D, N, dt);
 
 	Listener.curVelocity.sub(P, Listener.position);
+	// The first update can have a zero timer delta.
+	dt = _valid(dt) && dt > 0.f ? dt : EPS_S;
 
-	const float smoothing = soundSmoothingParams::getTimeDeltaSmoothing();
-	const float velocity_scale = dt > EPS_S ? soundSmoothingParams::power / dt : 0.f;
-	Listener.accVelocity.x = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.x * velocity_scale,
-		Listener.accVelocity.x, smoothing);
-	Listener.accVelocity.y = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.y * velocity_scale,
-		Listener.accVelocity.y, smoothing);
-	Listener.accVelocity.z = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.z * velocity_scale,
-		Listener.accVelocity.z, smoothing);
+	float a = soundSmoothingParams::getTimeDeltaSmoothing();
+	int p = soundSmoothingParams::power;
+	Listener.accVelocity.x = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.x * p / dt, Listener.accVelocity.x, a);
+	Listener.accVelocity.y = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.y * p / dt, Listener.accVelocity.y, a);
+	Listener.accVelocity.z = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.z * p / dt, Listener.accVelocity.z, a);
 	
 	Listener.prevVelocity.set(Listener.accVelocity);
 
@@ -610,4 +590,5 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 	A_CHK(alListener3f (AL_POSITION,Listener.position.x,Listener.position.y,-Listener.position.z));
 	A_CHK(alListener3f (AL_VELOCITY, Listener.prevVelocity.x, Listener.prevVelocity.y, -Listener.prevVelocity.z));
 	A_CHK(alListenerfv (AL_ORIENTATION,&Listener.orientation[0].x));
+	SteamAudio::OnFrame(P, D, N, Listener.prevVelocity); // Steam Audio listener, with the velocity OpenAL gets (steam_audio.cpp)
 }

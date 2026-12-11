@@ -4,6 +4,7 @@
 #include <imgui/IconsFontAwesome6.h>
 #include "device.h"
 #include "IGame_Persistent.h"
+#include "steam_audio_debug.h"
 #include "peak_volumetric_debug.h"
 
 PeakVolumetricDebug::State g_peak_volumetric_debug;
@@ -219,6 +220,7 @@ namespace xr_imgui
             }
             ImGui::End();
         }
+        SteamAudioDebug::Draw(); // Steam Audio path overlay (steam_audio_debug.cpp)
         ImGui::Render();
         m_render->Render(ImGui::GetDrawData());
 

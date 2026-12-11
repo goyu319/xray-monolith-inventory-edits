@@ -11,7 +11,7 @@ extern float psSoundVEffects;
 
 void CSoundRender_Emitter::set_position(const Fvector& pos)
 {
-	if (source()->channels_num() == 1)
+	if (game_source()->channels_num() == 1)
 		p_source.update_position(pos);
 	else
 		p_source.position.set(0, 0, 0);
@@ -30,8 +30,6 @@ CSoundRender_Emitter::CSoundRender_Emitter(void)
 	owner_data = NULL;
 	smooth_volume = 1.f;
 	occluder_volume = 1.f;
-	occlusion_target_volume = 1.f;
-	occlusion_next_update_time = 0.f;
 	fade_volume = 1.f;
 	occluder[0].set(0, 0, 0);
 	occluder[1].set(0, 0, 0);
@@ -41,7 +39,9 @@ CSoundRender_Emitter::CSoundRender_Emitter(void)
 	bMoved = TRUE;
 	b2D = FALSE;
 	bStopping = FALSE;
-	bRewind = FALSE;
+	start_seq = 0;
+	rewind_seq = 0;
+	freq_seq = 0;
 	iPaused = 0;
 	fTimeStarted = 0.0f;
 	fTimeToStop = 0.0f;
@@ -65,11 +65,14 @@ void CSoundRender_Emitter::Event_ReleaseOwner()
 	PROF_EVENT("CSoundRender_Emitter::Event_ReleaseOwner", PROF_CAT(Audio));
 	if (!(owner_data)) return;
 
-	xr_vector<CSoundRender_Core::event>& events = SoundRender->s_events;
-	events.erase(std::remove_if(events.begin(), events.end(), [this](const CSoundRender_Core::event& sound_event)
+	for (u32 it = 0; it < SoundRender->s_events.size(); it++)
 	{
-		return owner_data == sound_event.first;
-	}), events.end());
+		if (owner_data == SoundRender->s_events[it].first)
+		{
+			SoundRender->s_events.erase(SoundRender->s_events.begin() + it);
+			it --;
+		}
+	}
 }
 
 void CSoundRender_Emitter::Event_Propagade()
@@ -94,7 +97,6 @@ void CSoundRender_Emitter::Event_Propagade()
 void CSoundRender_Emitter::switch_to_2D()
 {
 	b2D = TRUE;
-	occlusion_target_volume = 1.f;
 	set_priority(100.f);
 }
 
@@ -108,7 +110,6 @@ void CSoundRender_Emitter::switch_to_Intro()
 void CSoundRender_Emitter::switch_to_3D()
 {
 	b2D = FALSE;
-	occlusion_next_update_time = 0.f;
 }
 
 u32 CSoundRender_Emitter::play_time()
@@ -127,15 +128,17 @@ void CSoundRender_Emitter::set_cursor(u32 p)
 {
 	m_stream_cursor = p;
 
-	if (owner_data._get() && owner_data->fn_attached[0].size())
+	// Render half: attached tails play on from the published copies; the game half swaps owner_data at its next
+	// update (take_render_results).
+	if (r.tails[0])
 	{
-		u32 bt = ((CSoundRender_Source*)owner_data->handle)->dwBytesTotal;
+		u32 bt = r.source->dwBytesTotal;
 		if (m_stream_cursor >= m_cur_handle_cursor + bt)
 		{
-			SoundRender->i_destroy_source((CSoundRender_Source*)owner_data->handle);
-			owner_data->handle = SoundRender->i_create_source(owner_data->fn_attached[0].c_str());
-			owner_data->fn_attached[0] = owner_data->fn_attached[1];
-			owner_data->fn_attached[1] = "";
+			r.source = r.tails[0];
+			r.tails[0] = r.tails[1];
+			r.tails[1] = nullptr;
+			++r.out_tail_switches;
 			m_cur_handle_cursor = get_cursor(true);
 
 			if (target)

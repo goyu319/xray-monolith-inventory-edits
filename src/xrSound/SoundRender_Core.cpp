@@ -1,14 +1,14 @@
 #include "stdafx.h"
 #pragma hdrstop
 
-#include "xrEngine/xrLevel.h"
+#include "../xrEngine/xrLevel.h"
 
 #include "SoundRender_Core.h"
 #include "SoundRender_Source.h"
 #include "SoundRender_Emitter.h"
 
 #include "NotificationClient.h"
-#include "../xrCore/adaptive_memory_policy.h"
+#include "steam_audio.h"
 
 #include <AL/efx.h>
 
@@ -16,11 +16,8 @@ float psSpeedOfSound = 1.f;
 int psSoundTargets = 1024;
 Flags32 psSoundFlags = {ss_Hardware | ss_EFX};
 float psSoundOcclusionScale = 0.5f;
-int psSoundOcclusionUpdateMS = 33;
 float psSoundCull = 0.01f;
 float psSoundRolloff = 0.75f;
-int psSoundDirectStereo = 1; // on: first-person stereo shots were 2-4 dB dull from the +-30 degree virtual speaker mix
-float psSoundGainLimit = 1.f;
 u32 psSoundModel = 0;
 float psSoundVEffects = 1.0f;
 float psSoundVFactor = 1.0f;
@@ -53,22 +50,10 @@ CSoundRender_Core::CSoundRender_Core()
 	bListenerMoved = FALSE;
 	bReady = FALSE;
 	bLocked = FALSE;
-	bPendingDefaultDeviceSwitch = FALSE;
-	bPendingDeviceListRefresh = FALSE;
-	m_occlusion_queries = 0;
-	m_occlusion_query_budget = 0;
-	m_occlusion_query_time_ticks = 0;
-	m_occlusion_query_time_budget_ticks = 0;
-	m_occlusion_resume_stagger_pending = FALSE;
-	m_occlusion_resume_stagger_active = false;
-	m_target_buffers_primed = 0;
-	m_target_prime_time_ticks = 0;
-	m_target_prime_time_budget_ticks = 0;
-	m_is_supported = false;
 	fTimer_Value = Timer.GetElapsed_sec();
 	fTimer_Delta = 0.0f;
 	m_iPauseCounter = 1;
-	pSysNotification = xr_new<CNotificationClient>();
+	pSysNotification = xr_new<CNotificationClient>(*this);
 }
 
 CSoundRender_Core::~CSoundRender_Core()
@@ -79,12 +64,8 @@ CSoundRender_Core::~CSoundRender_Core()
 #else
 	xr_delete(geom_ENV);
 	xr_delete(geom_SOM);
+	xr_delete(pSysNotification);
 #endif
-	if (pSysNotification)
-	{
-		pSysNotification->Shutdown();
-		pSysNotification = nullptr;
-	}
 }
 
 void CSoundRender_Core::_initialize(int stage)
@@ -96,34 +77,15 @@ void CSoundRender_Core::_initialize(int stage)
 
 	bPresent = TRUE;
 
-	// Cache. Keep explicit user tuning authoritative, but scale the stock default
-	// with physical/available RAM. This trades a bounded amount of RAM for fewer
-	// runtime decompression/cache misses without changing sound semantics.
-	const bool adaptive_memory = !strstr(Core.Params, "-no_adaptive_memory");
-	const xr_memory_policy::snapshot memory_policy = xr_memory_policy::query();
-	if (adaptive_memory && psSoundCacheSizeMB == 256)
-		psSoundCacheSizeMB = static_cast<int>(xr_memory_policy::sound_cache_mb(memory_policy));
-
-	Msg("* [memory-policy] RAM installed=%lluMB usable=%lluMB available=%lluMB load=%u%% tier=%s sound_cache=%dMB",
-		static_cast<unsigned long long>(memory_policy.installed_mb),
-		static_cast<unsigned long long>(memory_policy.usable_mb),
-		static_cast<unsigned long long>(memory_policy.available_mb), memory_policy.load_percent,
-		xr_memory_policy::tier_name(memory_policy.mode), psSoundCacheSizeMB);
-
+	// Cache
 	cache_bytes_per_line = (sdef_target_block / 8) * 276400 / 1000;
 	cache.initialize(psSoundCacheSizeMB * 1024, cache_bytes_per_line);
 
 	bReady = TRUE;
 
-	const bool explicit_sound_prewarm = strstr(Core.Params, "-prefetch_sounds") != nullptr;
-	const bool adaptive_sound_prewarm = adaptive_memory &&
-		!strstr(Core.Params, "-no_adaptive_sound_prewarm") &&
-		xr_memory_policy::full_sound_source_prewarm(memory_policy);
-	if (explicit_sound_prewarm || adaptive_sound_prewarm)
+	if (Core.ParamsData.test(ECoreParams::prefetch_sounds))
 	{
-		Msg("* [memory-policy] sound source prewarm: %s",
-			explicit_sound_prewarm ? "forced" : "adaptive-high-RAM");
-		i_create_all_sources(explicit_sound_prewarm ? 0ull : xr_memory_policy::sound_prewarm_reserve_mb(memory_policy));
+		i_create_all_sources();
 	}
 }
 
@@ -146,6 +108,10 @@ void CSoundRender_Core::_clear()
 	for (u32 eit = 0; eit < s_emitters.size(); eit++)
 		xr_delete(s_emitters[eit]);
 	s_emitters.clear();
+	for (u32 eit = 0; eit < s_emitters_ended.size(); eit++)
+		xr_delete(s_emitters_ended[eit]);
+	s_emitters_ended.clear();
+	r_emitters.clear();
 
 	g_target_temp_data.clear();
 	g_target_temp_data_16.clear();
@@ -153,32 +119,40 @@ void CSoundRender_Core::_clear()
 
 void CSoundRender_Core::stop_emitters()
 {
+	std::lock_guard<std::recursive_mutex> game(game_mutex);
 	for (u32 eit = 0; eit < s_emitters.size(); eit++)
 		s_emitters[eit]->stop(FALSE);
+	// Silent at once, as before: a level load follows with no sound update (GamePersistent Disconnect)
+	wait_render();
+	std::lock_guard<std::recursive_mutex> render(render_mutex);
+	const auto steam_audio_update = SteamAudio::EngineUpdateLock();
+	for (u32 eit = 0; eit < r_emitters.size(); eit++)
+	{
+		CSoundRender_Emitter* E = r_emitters[eit];
+		if (E->target)
+			i_stop(E);
+		E->r.state = CSoundRender_Emitter::stStopped;
+	}
 }
 
+// Render half (a device switch): the emitters that had targets get them again.
 void CSoundRender_Core::restart_emitters()
 {
-	for (u32 eit = 0; eit < s_emitters.size(); eit++)
-		if (s_emitters[eit]->target)
-			i_start(s_emitters[eit]);
+	std::lock_guard<std::recursive_mutex> render(render_mutex);
+	const auto steam_audio_update = SteamAudio::EngineUpdateLock();
+	for (u32 eit = 0; eit < r_emitters.size(); eit++)
+		if (r_emitters[eit]->target)
+			i_start(r_emitters[eit]);
 }
 
 int CSoundRender_Core::pause_emitters(bool val)
 {
+	std::lock_guard<std::recursive_mutex> game(game_mutex);
 	m_iPauseCounter += val ? +1 : -1;
 	VERIFY(m_iPauseCounter>=0);
 
 	for (u32 it = 0; it < s_emitters.size(); it++)
 		((CSoundRender_Emitter*)s_emitters[it])->pause(val, val ? m_iPauseCounter : m_iPauseCounter + 1);
-
-	// The sound worker continues updating while the game is paused, so its timer
-	// delta cannot identify a focus/pause resume. Publish the actual outermost
-	// unpause explicitly; the worker will retain cached occlusion for one nominal
-	// interval and spread overdue geometry queries instead of issuing them all in
-	// the first active frame.
-	if (!val && m_iPauseCounter == 0)
-		InterlockedExchange(&m_occlusion_resume_stagger_pending, TRUE);
 
 	return m_iPauseCounter;
 }
@@ -210,6 +184,8 @@ void CSoundRender_Core::env_unload()
 
 void CSoundRender_Core::_restart()
 {
+	std::lock_guard<std::recursive_mutex> render(render_mutex); // the cache is the render's
+	const auto steam_audio_update = SteamAudio::EngineUpdateLock(); // and Steam Audio decodes between renders (steam_audio.cpp)
 	cache.destroy();
 	cache.initialize(psSoundCacheSizeMB * 1024, cache_bytes_per_line);
 	env_apply();
@@ -217,16 +193,45 @@ void CSoundRender_Core::_restart()
 
 void CSoundRender_Core::set_handler(sound_event* E)
 {
+	std::lock_guard<std::recursive_mutex> game(game_mutex);
 	Handler = E;
+}
+
+void CSoundRender_Core::set_ai_range(int game_type, float min_m, float max_m)
+{
+	if (min_m <= 0.f && max_m <= 0.f)
+	{
+		s_ai_ranges.erase(game_type);
+		return;
+	}
+	s_ai_ranges[game_type] = std::make_pair(min_m, max_m);
+}
+
+void CSoundRender_Core::clear_ai_ranges()
+{
+	s_ai_ranges.clear();
+}
+
+float CSoundRender_Core::ai_range(int game_type, float max_ai_distance) const
+{
+	const auto it = s_ai_ranges.find(game_type);
+	if (it == s_ai_ranges.end()) return max_ai_distance;
+	if (it->second.first > 0.f) max_ai_distance = _max(max_ai_distance, it->second.first);
+	if (it->second.second > 0.f) max_ai_distance = _min(max_ai_distance, it->second.second);
+	return max_ai_distance;
 }
 
 void CSoundRender_Core::set_geometry_occ(CDB::MODEL* M)
 {
+	std::lock_guard<std::recursive_mutex> render(render_mutex);
 	geom_MODEL = M;
+	SteamAudio::OnGeometry(M); // Steam Audio scene (steam_audio.cpp)
 }
 
 void CSoundRender_Core::set_geometry_som(IReader* I)
 {
+	std::lock_guard<std::recursive_mutex> game(game_mutex); // get_occlusion_to (the AI event handler) reads it
+	std::lock_guard<std::recursive_mutex> render(render_mutex);
 #ifdef _EDITOR
 	ETOOLS::destroy_model	(geom_SOM);
 #else
@@ -250,35 +255,27 @@ void CSoundRender_Core::set_geometry_som(IReader* I)
 		u32 b2sided;
 		float occ;
 	};
-	R_ASSERT2((geom->length() % sizeof(SOM_poly)) == 0, "Corrupted SOM geometry chunk");
-	const u32 polygon_count = static_cast<u32>(geom->length() / sizeof(SOM_poly));
 	// Create AABB-tree
 #ifdef _EDITOR
 	CDB::Collector*	CL			= ETOOLS::create_collector();
-	for (u32 polygon = 0; polygon < polygon_count; ++polygon)
-	{
+	while (!geom->eof()){
 		SOM_poly				P;
-		geom->r(&P, sizeof(P));
-		u32 occlusion_bits = 0;
-		CopyMemory(&occlusion_bits, &P.occ, sizeof(occlusion_bits));
-        ETOOLS::collector_add_face_pd(CL, P.v1, P.v2, P.v3, occlusion_bits, 0.01f);
+		geom->r					(&P,sizeof(P));
+        ETOOLS::collector_add_face_pd		(CL,P.v1,P.v2,P.v3,*(u32*)&P.occ,0.01f);
 		if (P.b2sided)
-			ETOOLS::collector_add_face_pd(CL, P.v3, P.v2, P.v1, occlusion_bits, 0.01f);
+			ETOOLS::collector_add_face_pd	(CL,P.v3,P.v2,P.v1,*(u32*)&P.occ,0.01f);
 	}
 	geom_SOM					= ETOOLS::create_model_cl(CL);
     ETOOLS::destroy_collector	(CL);
 #else
 	CDB::Collector CL;
-	CL.reserve(polygon_count * 2u);
-	for (u32 polygon = 0; polygon < polygon_count; ++polygon)
+	while (!geom->eof())
 	{
 		SOM_poly P;
 		geom->r(&P, sizeof(P));
-		u32 occlusion_bits = 0;
-		CopyMemory(&occlusion_bits, &P.occ, sizeof(occlusion_bits));
-		CL.add_face_packed_D(P.v1, P.v2, P.v3, occlusion_bits, 0.01f);
+		CL.add_face_packed_D(P.v1, P.v2, P.v3, *(u32*)&P.occ, 0.01f);
 		if (P.b2sided)
-			CL.add_face_packed_D(P.v3, P.v2, P.v1, occlusion_bits, 0.01f);
+			CL.add_face_packed_D(P.v3, P.v2, P.v1, *(u32*)&P.occ, 0.01f);
 	}
 	geom_SOM = xr_new<CDB::MODEL>();
 	geom_SOM->build(CL.getV(), int(CL.getVS()), CL.getT(), int(CL.getTS()));
@@ -289,6 +286,7 @@ void CSoundRender_Core::set_geometry_som(IReader* I)
 
 void CSoundRender_Core::set_geometry_env(IReader* I)
 {
+	std::lock_guard<std::recursive_mutex> render(render_mutex);
 #ifdef _EDITOR
 	ETOOLS::destroy_model	(geom_ENV);
 #else
@@ -372,7 +370,10 @@ void CSoundRender_Core::attach_tail(ref_sound& S, const char* fName)
 	S._p->dwBytesTotal += s->bytes_total();
 	S._p->fTimeTotal += s->length_sec();
 	if (S._feedback())
+	{
 		((CSoundRender_Emitter*)S._feedback())->fTimeToStop += s->length_sec();
+		++((CSoundRender_Emitter*)S._feedback())->freq_seq;
+	}
 
 	SoundRender->i_destroy_source(s);
 }
@@ -422,7 +423,7 @@ void CSoundRender_Core::play_no_feedback(ref_sound& S, CObject* O, u32 flags, fl
 
 	i_play(&S, flags & sm_Looped, delay);
 
-	if (flags & sm_2D || S._handle()->channels_num() == 2)
+	if (flags & sm_2D || (S._handle()->channels_num() == 2 && !(flags & sm_SteamAudioWorld))) // steam_audio.cpp
 		S._feedback()->switch_to_2D();
 
 	if (flags & sm_Intro)
@@ -431,6 +432,8 @@ void CSoundRender_Core::play_no_feedback(ref_sound& S, CObject* O, u32 flags, fl
 	}
 
 	if (pos) S._feedback()->set_position(*pos);
+	if (pos && (flags & sm_SteamAudioWorld)) // a stereo sound kept in the world keeps its position (steam_audio.cpp)
+		static_cast<CSoundRender_Emitter*>(S._feedback())->p_source.update_position(*pos);
 	if (freq) S._feedback()->set_frequency(*freq);
 	if (range) S._feedback()->set_range((*range)[0], (*range)[1]);
 	if (vol) S._feedback()->set_volume(*vol);
@@ -512,11 +515,11 @@ CSoundRender_Environment* CSoundRender_Core::get_environment(const Fvector& P)
 			if (ETOOLS::r_count()){
 				CDB::RESULT*		r	= ETOOLS::r_begin();
 #else
-			geom_DB.ray_options(CDB::OPT_ONLYNEAREST);
-			geom_DB.ray_query(geom_ENV, P, dir, 1000.f);
-			if (geom_DB.r_count())
+			geom_DB_render.ray_options(CDB::OPT_ONLYNEAREST);
+			geom_DB_render.ray_query(geom_ENV, P, dir, 1000.f);
+			if (geom_DB_render.r_count())
 			{
-				CDB::RESULT* r = geom_DB.r_begin();
+				CDB::RESULT* r = geom_DB_render.r_begin();
 #endif
 				CDB::TRI* T = geom_ENV->get_tris() + r->id;
 				Fvector* V = geom_ENV->get_verts();
@@ -559,6 +562,7 @@ void CSoundRender_Core::update_listener(const Fvector& P, const Fvector& D, cons
 
 void CSoundRender_Core::object_relcase(CObject* obj)
 {
+	std::lock_guard<std::recursive_mutex> game(game_mutex);
 	if (obj) {
 		for (u32 eit = 0; eit < s_emitters.size(); eit++) {
 			if (s_emitters[eit] && s_emitters[eit]->owner_data && (obj == s_emitters[eit]->owner_data->g_object))

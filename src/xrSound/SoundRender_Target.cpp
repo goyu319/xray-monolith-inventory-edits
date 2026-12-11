@@ -25,7 +25,6 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
-	dettach(); // an audio device switch destroys playing targets: the open file and decoder were dropped, not closed
 	m_pEmitter = nullptr;
 	rendering = FALSE;
 	wave = 0;
@@ -41,11 +40,7 @@ void CSoundRender_Target::start(CSoundRender_Emitter* E)
 	// 5. Deferred-play-signal (emitter-exist, rendering-false)
 	m_pEmitter = E;
 	rendering = FALSE;
-	// Do not open and parse the Ogg stream here. fill_data() can satisfy a target
-	// entirely from the decoded PCM cache; get_data() already opens the stream
-	// lazily on the first real cache miss and the decoder then seeks to the
-	// requested line. This avoids mass resume/start bursts doing redundant file
-	// opens for sources whose startup blocks are already cached.
+	attach();
 }
 
 void CSoundRender_Target::render()

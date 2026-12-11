@@ -169,6 +169,7 @@ struct _SoundProcessor : public pureFrame
 
 		{
 
+		::Sound->set_listener_object(g_pGameLevel ? g_pGameLevel->CurrentViewEntity() : nullptr); // Steam Audio: own body never occludes own sounds
 		::Sound->update(Device.vCameraPosition, Device.vCameraDirection, Device.vCameraTop);
 		}
 

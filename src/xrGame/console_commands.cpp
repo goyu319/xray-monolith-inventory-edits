@@ -52,6 +52,7 @@ namespace painter_burn_host { void disableMaster() noexcept; }
 #include "cameralook.h"
 #include "character_hit_animations_params.h"
 #include "inventory_upgrade_manager.h"
+namespace SteamAudio { void RegisterConsoleCommands(); } // steam_audio_console.cpp
 #include "bodycam_camera.h"
 
 #include "ai_debug_variables.h"
@@ -3030,6 +3031,8 @@ void CCC_RegisterCommands()
 	//g_OptConCom.Init();
 
 	Bodycam::RegisterConsoleCommands();
+
+	SteamAudio::RegisterConsoleCommands(); // Steam Audio settings (steam_audio_console.cpp)
 
 	CMD1(CCC_MemStats, "stat_memory");
 	CMD1(CCC_MemStatsAsync, "stat_memory_async");
