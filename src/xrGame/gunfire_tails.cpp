@@ -141,7 +141,7 @@ float Enclosure()
 	if (!g_pGameLevel)
 		return 0.f;
 	if (frame != Device.dwFrame)
-		value = Measure(Device.frame_camera.position), frame = Device.dwFrame;
+		value = Measure(Device.vCameraPosition), frame = Device.dwFrame;
 	return value;
 }
 
