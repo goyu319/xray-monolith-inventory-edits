@@ -69,7 +69,7 @@ jobs:
         msbuild-architecture: "x64"
     - name: Build executable
       run: |
-        msbuild /m /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 $env:SOLUTION_FILE_PATH
+        msbuild /m /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 /p:PlatformToolset=v143 $env:SOLUTION_FILE_PATH
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Stage executable and symbols
       run: |
