@@ -23,6 +23,9 @@ void CParticlesAsync::Start()
 {
 	Instance.IsStarted = true;
 
+	// GOYU 2026-12-10: keep the main thread from clearing or erasing ps_active while this loop runs
+	xrCriticalSectionGuard ps_guard(g_pGamePersistent->ps_active_lock);
+
 	{
 		PROF_EVENT("Particle Update");
         // One scope for the entire visual loop, not one clock pair per particle.

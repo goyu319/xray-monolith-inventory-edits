@@ -63,6 +63,10 @@ public:
 	params m_game_params;
 public:
 	xr_vector<intrusive_ptr<CPS_Instance>> ps_active;
+	// GOYU 2026-12-10: held by the particle worker (CParticlesAsync::Start) while it walks ps_active,
+	// and by every main-thread change to ps_active, so a clear/erase during a load cannot free
+	// an instance under the worker (crash in xr_delete<CPS_Instance> from CParticlesAsync::Start).
+	xrCriticalSection ps_active_lock;
 	xr_vector<intrusive_ptr<CPS_Instance>> ps_active_deffer;
 	xr_vector<intrusive_ptr<CPS_Instance>> ps_needtoplay;
 public:
