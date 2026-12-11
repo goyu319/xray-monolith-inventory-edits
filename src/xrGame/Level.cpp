@@ -754,15 +754,13 @@ bool CLevel::PainterDispatchSpawn(const NET_Event& E)
 			{
 				if (present->getDestroy())
 				{
+					// GOYU 2026-12-11: Painter dispatches one event at a time; put the spawn back in the queue (retried next frame)
 					xrSRWLockGuard g(prefetch_lock);
 					spawn_events->queue.push_back(E);
-					auto waiting = spawn_events_data_copy.find(obj_id);
-					if (waiting != spawn_events_data_copy.end() && spawn_events_data->find(obj_id) == spawn_events_data->end())
-						spawn_events_data->insert(*waiting);
 				}
 				else
 					Msg("* spawn of [%s][%d] skipped: the object is already on the level", section.c_str(), obj_id);
-				continue;
+				return false;
 			}
 		}
 
