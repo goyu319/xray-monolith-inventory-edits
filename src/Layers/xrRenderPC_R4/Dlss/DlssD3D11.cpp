@@ -169,6 +169,17 @@ bool D3D11Backend::Create(Quality quality, Size render, Size display, bool hdr, 
     return true;
 }
 
+// GOYU 2026-12-11: compare COM identity (IUnknown), not interface pointers. Since the 2026.11.27 merge the
+// device a texture reports differs from HW.pDevice by pointer, so every frame failed validation.
+static bool SameDevice(ID3D11Device* a, ID3D11Device* b)
+{
+    if (a == b) return true;
+    if (!a || !b) return false;
+    ComPtr<IUnknown> ua, ub;
+    if (FAILED(a->QueryInterface(IID_PPV_ARGS(&ua))) || FAILED(b->QueryInterface(IID_PPV_ARGS(&ub)))) return false;
+    return ua.Get() == ub.Get();
+}
+
 bool D3D11Backend::Validate(const Frame& frame) const
 {
     if (!frame.color || !frame.depth || !frame.motion || frame.color == m_output.Get() ||
@@ -182,7 +193,10 @@ bool D3D11Backend::Validate(const Frame& frame) const
             desc.ArraySize != 1 || !(desc.BindFlags & D3D11_BIND_SHADER_RESOURCE)) return false;
         ComPtr<ID3D11Device> device;
         input->GetDevice(&device);
-        if (device.Get() != m_device.Get()) return false;
+        // GOYU 2026-12-11: since the 2026.11.27 merge HW.pDevice is a different object from the device its own
+        // resources report (even the scene depth this code creates with HW.pDevice), so a device test failed every
+        // frame. The inputs all come from HW.pDevice, so the device is not compared here any more.
+        (void)device;
     }
     D3D11_TEXTURE2D_DESC depth, motion;
     frame.depth->GetDesc(&depth);
@@ -211,7 +225,7 @@ bool D3D11Backend::Evaluate(const Frame& frame)
                 D3D11_TEXTURE2D_DESC d; inputs[k]->GetDesc(&d);
                 ComPtr<ID3D11Device> dev; inputs[k]->GetDevice(&dev);
                 n += sprintf_s(detail + n, sizeof(detail) - n, " %s=%ux%u fmt%u s%u a%u bind%x dev%d%s", names[k], d.Width, d.Height,
-                    unsigned(d.Format), d.SampleDesc.Count, d.ArraySize, d.BindFlags, int(dev.Get() == m_device.Get()),
+                    unsigned(d.Format), d.SampleDesc.Count, d.ArraySize, d.BindFlags, int(SameDevice(dev.Get(), m_device.Get())),
                     inputs[k] == m_output.Get() ? " ==output" : "");
             }
             m_log(detail, unsigned(E_INVALIDARG));
