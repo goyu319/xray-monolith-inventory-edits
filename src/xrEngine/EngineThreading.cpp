@@ -14,19 +14,41 @@
 BOOL mt_Scheduler = TRUE;
 BOOL mt_SchedulerRT = FALSE;
 
+namespace
+{
+// Stamps a task body into the perf hub's frame record while the hub reads it
+struct task_stamp
+{
+	u64* span;
+
+	task_stamp(u32 task) : span(Device.frame_record_on ? Device.frame_record.task[task] : nullptr)
+	{
+		if (span)
+			span[0] = CPU::QPC();
+	}
+
+	~task_stamp()
+	{
+		if (span)
+			span[1] = CPU::QPC();
+	}
+};
+}
+
 void XRay::Engine::PreRenderThread()
 {
 	PROF_THREAD("Secondary Task 1");
+	task_stamp stamp(CRenderDevice::FrameRecord::task_pre_render);
 
 	if (g_pGamePersistent && g_pGamePersistent->pEnvironment && g_pGamePersistent->pEnvironment->eff_Rain)
 	{
-		PROF_EVENT("CEffect_Rain::UpdateItems");
+		PROF_EVENT("CEffect_Rain::UpdateItems", PROF_CAT(VFX));
 		g_pGamePersistent->pEnvironment->eff_Rain->UpdateItems();
 	}
 
 	if (g_pGamePersistent && Device.ParticleWorkerCallback)
 	{
-		PROF_EVENT("Process Particles");
+		PROF_EVENT("Process Particles", PROF_CAT(VFX));
 		Device.ParticleWorkerCallback();
 	}
 }
@@ -34,8 +56,9 @@ void XRay::Engine::PreRenderThread()
 void XRay::Engine::PreRenderPostTransformsThread()
 {
     PROF_THREAD("Secondary Task 1.1");
+    task_stamp stamp(CRenderDevice::FrameRecord::task_parallel_render);
     {
-        PROF_EVENT("seqParallelRender");
+        PROF_EVENT("seqParallelRender", PROF_CAT(Rendering));
         for (auto& it : Device.seqParallelRender)
             it();
     }
@@ -52,8 +75,9 @@ struct SpatialSnapshot
 void XRay::Engine::CalculateBonesThread()
 {
 	PROF_THREAD("Secondary Task 3");
+	task_stamp stamp(CRenderDevice::FrameRecord::task_bones);
 
-	PROF_EVENT("CalculateBones");
+	PROF_EVENT("CalculateBones", PROF_CAT(Animation));
 
 	if (!g_SpatialSpace) return;
 	if (Device.Paused()) return;
@@ -126,17 +150,18 @@ void XRay::Engine::GameThread()
 {
 	PROF_THREAD("Secondary Task 2")
 	BloodNativeProfile::Scope bloodGameThread(BloodNativeProfile::Stage::GameThreadTotal, Device.dwFrame);
+	task_stamp stamp(CRenderDevice::FrameRecord::task_game);
 		
 	// we has granted permission to execute
 	if (g_hud)
 	{
-		PROF_EVENT("g_hud OnFrameMT");
+		PROF_EVENT("g_hud OnFrameMT", PROF_CAT(UI));
 		g_hud->OnFrameMT();
 	}
 
 	if (g_pGameLevel && g_pGameLevel->bReady)
 	{
-		PROF_EVENT("SoundEvent_Dispatch");
+		PROF_EVENT("SoundEvent_Dispatch", PROF_CAT(Audio));
 		g_pGameLevel->SoundEvent_Dispatch();
 	}
 
@@ -144,7 +169,7 @@ void XRay::Engine::GameThread()
 	{
 		if (mt_Scheduler)
 		{
-			PROF_EVENT("Sheduler Deferred");
+			PROF_EVENT("Sheduler Deferred", PROF_CAT(GameLogic));
 			BloodNativeProfile::Scope bloodScheduler(BloodNativeProfile::Stage::SchedulerUpdate, Device.dwFrame);
             if (mt_SchedulerRT)
             {
@@ -159,20 +184,27 @@ void XRay::Engine::GameThread()
 	}
 
 	{
-		PROF_EVENT("seqParallel");
+		PROF_EVENT("seqParallel", PROF_CAT(GameLogic));
 		for (u32 pit = 0; pit < Device.seqParallel.size(); pit++)
 			Device.seqParallel[pit]();
 		Device.seqParallel.clear();
+	}
+
+	// Physics contact callbacks in seqFrameMT can enter Lua. Do before GC
+	{
+		PROF_EVENT("seqFrameMT", PROF_CAT(GameLogic));
+		Device.seqFrameMT.Process(rp_Frame);
 	}
 
     // demonized: While Renderer prepares frame and GPU renders it, use time opportunity to repeatedly call Lua GC with small step value
     // Reduces stutters since less work will be done in main GC step or no work at all
     static auto LuaGC = []()
     {
-        PROF_EVENT("seqLuaGC");
+        PROF_EVENT("seqLuaGC", PROF_CAT(Script));
         // Do at least once
         do
         {
+            PROF_EVENT("LuaGC step", PROF_CAT(Script));
             Device.LuaGCCount++;
             if (Device.LuaGC() == 1) // 1 informs that GC cycle is complete
             {
@@ -184,9 +216,4 @@ void XRay::Engine::GameThread()
     };
     if (psLua_ParallelGC && Device.LuaGC)
         Device.secondary_tasks.run(LuaGC);
-
-	{
-		PROF_EVENT("seqFrameMT");
-		Device.seqFrameMT.Process(rp_Frame);
-	}
 }

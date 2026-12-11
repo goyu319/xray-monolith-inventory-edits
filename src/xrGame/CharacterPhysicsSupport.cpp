@@ -60,6 +60,7 @@ IC CGameMtlLibrary& GMLibrary() { VERIFY(PGMLib); return *PGMLib; }
 #include "inventory.h"
 #include "activatingcharcollisiondelay.h"
 #include "stalker_movement_manager_smart_cover.h"
+#include "script_attachment_manager.h"
 
 #include "../build_config_defines.h"
 
@@ -1220,7 +1221,7 @@ void CCharacterPhysicsSupport::UpdateCollisionActivatingDellay()
 
 void CCharacterPhysicsSupport::in_shedule_Update(u32 DT)
 {
-	PROF_EVENT();
+	PROF_EVENT(PROF_CAT(Physics));
 	///VERIFY( 0 );
 
 	//CPHSkeleton::Update(DT);
@@ -2206,6 +2207,30 @@ static void painter_limb_torso_collision(CPhysicsShell& shell, IKinematics& K)
 		Msg("[painter_ragdoll] limb_torso_collision pairs=%u", unsigned(pairs));
 }
 
+void CCharacterPhysicsSupport::AddAllAttachmentsCollision()
+{
+	CGameObject* obj = smart_cast<CGameObject*>(&m_EntityAlife);
+	VERIFY(obj);
+	auto attachments = obj->GetAttachments();
+	if (!attachments || !attachments->size())
+		return;
+
+	for (auto& pair : *attachments)
+		pair.second->OnParentCreatePhysicsShell();
+}
+
+void CCharacterPhysicsSupport::RemoveAllAttachmentsCollision()
+{
+	CGameObject* obj = smart_cast<CGameObject*>(&m_EntityAlife);
+	VERIFY(obj);
+	auto attachments = obj->GetAttachments();
+	if (!attachments || !attachments->size())
+		return;
+
+	for (auto& pair : *attachments)
+		pair.second->OnParentDestroyPhysicsShell();
+}
+
 void CCharacterPhysicsSupport::CreateShell(CObject* who, Fvector& dp, Fvector& velocity)
 {
 	xr_delete(m_collision_activating_delay);
@@ -2455,6 +2480,11 @@ void CCharacterPhysicsSupport::in_ChangeVisual()
 			m_hit_animations.SetupHitMotions(*KA);
 	}
 
+	RecreateSkeleton();
+}
+
+void CCharacterPhysicsSupport::RecreateSkeleton()
+{
 	if (!m_physics_skeleton && !m_pPhysicsShell) return;
 
 	if (m_pPhysicsShell)
@@ -2468,29 +2498,6 @@ void CCharacterPhysicsSupport::in_ChangeVisual()
 #ifdef PAINTER_ACTIVE_RAGDOLL_NATIVE
 		m_active_ragdoll_controller.detach();
 #endif
-		VERIFY(m_eType!=etStalker);
-		if (m_physics_skeleton)
-		{
-			m_EntityAlife.processing_deactivate();
-			m_physics_skeleton->Deactivate();
-			xr_delete(m_physics_skeleton);
-		}
-		if (m_EntityAlife.Visual())
-			CreateSkeleton(m_physics_skeleton);
-		if (m_pPhysicsShell)
-			m_pPhysicsShell->Deactivate();
-		xr_delete(m_pPhysicsShell);
-		if (m_EntityAlife.Visual())
-			ActivateShell(NULL);
-	}
-}
-
-void CCharacterPhysicsSupport::RecreateSkeleton()
-{
-	if (!m_physics_skeleton && !m_pPhysicsShell) return;
-
-	if (m_pPhysicsShell)
-	{
 		VERIFY(m_eType!=etStalker);
 		if (m_physics_skeleton)
 		{

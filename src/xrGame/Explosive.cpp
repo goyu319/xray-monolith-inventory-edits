@@ -475,7 +475,7 @@ void CExplosive::Explode()
 	}
 
 	GetExplosionBox(m_vExplodeSize);
-	START_PROFILE("explosive/activate explosion box")
+	START_PROFILE("explosive/activate explosion box", PROF_CAT(Physics))
 		ActivateExplosionBox(m_vExplodeSize, m_vExplodePos);
 	STOP_PROFILE
 	// rpgdirect: the explosion box moves the explosion out of the ground, walls and corpses - a strike stays where it hit

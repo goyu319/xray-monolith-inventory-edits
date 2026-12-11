@@ -1999,7 +1999,7 @@ void CKinematics::CalculateWallmarks()
 #endif
     // immediate-context owner, before children enter the render graph
 #endif
-	PROF_EVENT("Calculate Wallmarks");
+	PROF_EVENT("Calculate Wallmarks", PROF_CAT(VFX));
 	xrCriticalSectionGuard guard(wallmarks_cs);
 	if (!wallmarks.empty() && (wm_frame != RDEVICE.dwFrame))
 	{
@@ -2257,7 +2257,8 @@ bool CKinematics::CaptureWallmarkPose(u32 frame, const Fmatrix& world)
 
 void CKinematics::RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & V)
 {
-	PROF_EVENT("CKinematics::RenderWallmark");
+	PROF_EVENT("CKinematics::RenderWallmark", PROF_CAT(VFX));
+	VERIFY(wm);
 	VERIFY(V);
 #ifdef USE_DX11
 	if (wm && wm->m_Faces.empty() && !wm->ResolveProjection()) return; // R37: faces present = draw them

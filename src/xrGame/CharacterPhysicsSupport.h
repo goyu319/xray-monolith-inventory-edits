@@ -163,6 +163,7 @@ public:
 	IC const CPHMovementControl* movement() const { return m_PhysicMovementControl; }
 	IC CPHSoundPlayer* ph_sound_player() { return &m_ph_sound_player; }
 	IC CIKLimbsController* ik_controller() { return m_ik_controller; }
+	CPhysicsShell* physics_shell() { return m_pPhysicsShell; }
 	bool interactive_motion();
 	bool can_drop_active_weapon();
 	bool QueuePainterGeometryProbe(u32 mode);
@@ -256,6 +257,8 @@ private:
 	void ActivateShell(CObject* who);
 	void CreateShell(CObject* who, Fvector& dp, Fvector& velocity);
 	void AddActiveWeaponCollision();
+	void AddAllAttachmentsCollision();
+	void RemoveAllAttachmentsCollision();
 	void RemoveActiveWeaponCollision(bool give_pose = true);
 	void bone_chain_disable(u16 bone, u16 r_bone, IKinematics& K);
 	void bone_fix_clear();

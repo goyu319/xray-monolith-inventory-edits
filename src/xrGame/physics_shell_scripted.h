@@ -24,6 +24,7 @@ public:
 
 	// demonized: applyTorque
 	void applyTorque(float x, float y, float z) { physics_impl().applyTorque(x, y, z); }
+	void applyRelTorque(float x, float y, float z) { physics_impl().applyRelTorque(x, y, z); }
 
 	cphysics_element_scripted* get_Element(LPCSTR bone_name);
 	cphysics_element_scripted* get_Element(u16 bone_id);
@@ -54,7 +55,12 @@ public:
 	void SetIgnoreStatic() { physics_impl().SetIgnoreStatic(); }
 	void SetIgnoreDynamic() { physics_impl().SetIgnoreDynamic(); }
 
+    void set_DynamicLimits(float l, float w) { physics_impl().set_DynamicLimits(l, w); }
 	void freeze();
 	void unfreeze();
+	void SetScale(Fvector scale);
+    void SetScale(float scale) { SetScale(Fvector().set(scale, scale, scale)); }
+	Fvector GetScale();
+	float GetMass();
 DECLARE_SCRIPT_REGISTER_FUNCTION
 };

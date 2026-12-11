@@ -950,14 +950,20 @@ _DDS:
 			}
 			LoadInfo.pSrcInfo = &IMG;
 
-			R_CHK2(D3DX11CreateTextureFromMemory
+			const HRESULT textureLoadResult = D3DX11CreateTextureFromMemory
 			       (
 				       HW.pDevice,S->pointer(),S->length(),
 				       &LoadInfo,
 				       0,
 				       &pTexture2D,
 				       0
-			       ), fn);
+			       );
+			if (FAILED(textureLoadResult))
+			{
+				HRESULT deviceRemovedReason = HW.pDevice->GetDeviceRemovedReason();
+				Msg("! Texture load HRESULT: 0x%08X; GetDeviceRemovedReason: 0x%08X", (u32)textureLoadResult, (u32)deviceRemovedReason);
+			}
+			R_CHK2(textureLoadResult, fn);
 #ifdef USE_DX11
             PainterLeafContent::attach(pTexture2D,S->pointer(),S->length());
             PainterBloodTextureSource::remember(pTexture2D, fn, S->pointer(), S->length(), IMG, LoadInfo);

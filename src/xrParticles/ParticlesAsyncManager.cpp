@@ -27,7 +27,7 @@ void CParticlesAsync::Start()
 	xrCriticalSectionGuard ps_guard(g_pGamePersistent->ps_active_lock);
 
 	{
-		PROF_EVENT("Particle Update");
+		PROF_EVENT("Particle Update", PROF_CAT(VFX));
         // One scope for the entire visual loop, not one clock pair per particle.
         BloodNativeProfile::Scope profileSimulation(BloodNativeProfile::Stage::ParticleSimulation);
         for (intrusive_ptr<CPS_Instance>& particle: g_pGamePersistent->ps_active)
@@ -40,7 +40,7 @@ void CParticlesAsync::Start()
     }
 
     BloodNativeProfile::Scope profileSchedule(BloodNativeProfile::Stage::ParticleSchedule);
-    PROF_EVENT("Particle Shedule");
+    PROF_EVENT("Particle Shedule", PROF_CAT(VFX));
     for (intrusive_ptr<CPS_Instance>& particle : g_pGamePersistent->ps_active)
 	{
 		particle->Update(Device.dwTimeDelta);
@@ -54,7 +54,7 @@ void CParticlesAsync::Wait()
 {
 	if (psDeviceFlags.test(mtParticles))
 	{
-		PROF_EVENT("Particles Wait");
+		PROF_EVENT("Particles Wait", PROF_CAT(Wait));
         BloodNativeProfile::Scope profileWait(BloodNativeProfile::Stage::ParticleWait);
         xrSpinWait w;
 		while (Instance.IsStarted)
@@ -98,7 +98,7 @@ void CParticlesAsync::UpdateParticle(intrusive_ptr<CPS_Instance> particle) const
 	if (V == nullptr)
 		return;
 
-	PROF_EVENT("Particle OnFrame");
+	PROF_EVENT("Particle OnFrame", PROF_CAT(VFX));
 	if (particle->AdvancePacketPlayback(V, Device.dwTimeGlobal))
 		return;
 	V->OnFrame(dt);

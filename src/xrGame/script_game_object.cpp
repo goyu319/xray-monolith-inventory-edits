@@ -52,6 +52,8 @@
 #include "HudMaterialState.h"
 #include "script_attachment_manager.h"
 #include "CustomDevice.h"
+#include "CharacterPhysicsSupport.h"
+#include "ph_shell_interface.h"
 
 class CScriptBinderObject;
 
@@ -161,7 +163,7 @@ BIND_FUNCTION10(&object(), CScriptGameObject::GetEnemyStrength, CScriptEntity, g
 BIND_FUNCTION10(&object(), CScriptGameObject::GetActionCount, CScriptEntity, GetActionCount, u32, 0);
 BIND_FUNCTION10(&object(), CScriptGameObject::can_script_capture, CScriptEntity, can_script_capture, bool, 0);
 
-BOOL print_bone_warnings = TRUE;
+BOOL print_bone_warnings = FALSE;
 
 u32 CScriptGameObject::level_vertex_id() const
 {
@@ -261,7 +263,7 @@ CHangingLamp* CScriptGameObject::get_hanging_lamp()
 	CHangingLamp* lamp = smart_cast<CHangingLamp*>(&object());
 	if (!lamp)
 	{
-		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CGameObject : it is not a lamp!");
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "get_hanging_lamp: CGameObject : it is not a lamp!");
 		NODEFAULT;
 	}
 	return lamp;
@@ -272,7 +274,7 @@ CHolderCustom* CScriptGameObject::get_custom_holder()
 	CHolderCustom* holder = smart_cast<CHolderCustom*>(&object());
 	if (!holder)
 	{
-		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CGameObject : it is not a holder!");
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "get_custom_holder: CGameObject : it is not a holder!");
 	}
 	return holder;
 }
@@ -306,7 +308,7 @@ LPCSTR CScriptGameObject::WhoHitSectionName()
 	else
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                make_string("CScriptGameObject [%s]: cannot access class member  WhoHitName()", object().cNameSect().c_str()).c_str());
+		                                make_string("CScriptGameObject [%s]: cannot access class member  WhoHitSectionName()", object().cNameSect().c_str()).c_str());
 		return NULL;
 	}
 }
@@ -317,7 +319,7 @@ bool CScriptGameObject::CheckObjectVisibility(const CScriptGameObject* tpLuaGame
 	if (entity_alive && !entity_alive->g_Alive())
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
-		                                "CScriptGameObject : cannot check visibility of dead object!");
+		                                "CheckObjectVisibility: CScriptGameObject : cannot check visibility of dead object!");
 		return (false);
 	}
 
@@ -582,12 +584,12 @@ u16 CScriptGameObject::bone_id(LPCSTR bone_name, bool bHud)
 	return bone_id;
 }
 
-Fmatrix CScriptGameObject::bone_transform(u16 bone_id, bool bHud)
+Fmatrix CScriptGameObject::bone_transform(u16 bone_id, bool bHud, bool bPrev)
 {
 	//if (bone_id == BI_NONE) return Fvector().set(0, 0, 0);
 
 	IKinematics* k = nullptr;
-	Fmatrix* xform = nullptr;
+	const Fmatrix* xform = nullptr;
 
 	if (bHud)
 	{
@@ -596,14 +598,15 @@ Fmatrix CScriptGameObject::bone_transform(u16 bone_id, bool bHud)
 		if (itm && itm->HudItemData())
 		{
 			k = itm->HudItemData()->m_model;
-			xform = &itm->HudItemData()->m_item_transform;
+			xform = bPrev ? &itm->HudItemData()->m_item_transform_prev : &itm->HudItemData()->m_item_transform;
 		} else if (act && g_player_hud)
 		{
 			k = (bone_id > 20) ? g_player_hud->m_model->dcast_PKinematics() : g_player_hud->m_model_2->dcast_PKinematics();
-			xform = (bone_id > 20) ? &g_player_hud->m_transform : &g_player_hud->m_transform_2;
+			xform = (bone_id > 20) ? (bPrev ? &g_player_hud->m_transform_prev : &g_player_hud->m_transform) : (bPrev ? &g_player_hud->m_transform_2_prev : &g_player_hud->m_transform_2);
 		}
 	} else {
 		k = object().Visual()->dcast_PKinematics();
+		// Previous transforms are available for HUD models only.
 		xform = &object().XFORM();
 	}
 
@@ -738,6 +741,9 @@ void CScriptGameObject::set_bone_visible(u16 bone_id, bool bVisibility, bool bRe
 		}
 		else if (painter_vis_holder->m_pPhysicsShell && painter_vis_holder->m_pPhysicsShell->isActive())
 		{
+			// CPhysicObject needs spawn data to recreate its shell; preserve it here (upstream 2026.11.27).
+			if (!smart_cast<IPhysicShellCreator*>(painter_vis_holder))
+				return;
 			painter_vis_holder->deactivate_physics_shell();
 			painter_vis_holder->activate_physic_shell();
 		}
@@ -1500,6 +1506,8 @@ static IKinematics* material_kinematics(CGameObject& owner, bool hud)
 		return table;
 	}
 
+    if (children)
+    {
 	for (auto* child : *children)
 	{
 		::luabind::object subtable = ::luabind::newtable(ai().script_engine().lua());
@@ -1507,13 +1515,17 @@ static IKinematics* material_kinematics(CGameObject& owner, bool hud)
 		subtable["texture"] = child->getDebugTexture();
 		table[child->getID()] = subtable;
 	}
+    }
 
+    if (children_invisible)
+    {
 	for (auto* child : *children_invisible)
 	{
 		::luabind::object subtable = ::luabind::newtable(ai().script_engine().lua());
 		subtable["shader"] = child->getDebugShader();
 		subtable["texture"] = child->getDebugTexture();
 		table[child->getID()] = subtable;
+        }
 	}
 
 	return table;
@@ -1608,6 +1620,8 @@ static IKinematics* material_kinematics(CGameObject& owner, bool hud)
 		return table;
 	}
 
+    if (children)
+    {
 	for (auto* child : *children)
 	{
 		::luabind::object subtable = ::luabind::newtable(ai().script_engine().lua());
@@ -1615,13 +1629,17 @@ static IKinematics* material_kinematics(CGameObject& owner, bool hud)
 		subtable["texture"] = child->getDebugTextureDef();
 		table[child->getID()] = subtable;
 	}
+    }
 
+    if (children_invisible)
+    {
 	for (auto* child : *children_invisible)
 	{
 		::luabind::object subtable = ::luabind::newtable(ai().script_engine().lua());
 		subtable["shader"] = child->getDebugShaderDef();
 		subtable["texture"] = child->getDebugTextureDef();
 		table[child->getID()] = subtable;
+        }
 	}
 
 	return table;
@@ -1640,28 +1658,42 @@ void set_shader_tex(IRenderVisual* vis, int id, LPCSTR shader, LPCSTR texture)
 
 	if (id < 1)
 	{
+        if (children)
+        {
 		for (auto* child : *children)
 		{
 			child->SetShaderTexture(shader, texture);
 		}
+        }
+
+        if (children_invisible)
+        {
 		for (auto* child : *children_invisible)
 		{
 			child->SetShaderTexture(shader, texture);
 		}
+        }
 		return;
 	}
 
+    if (children)
+    {
 	for (auto* child : *children)
 	{
 		if (child->getID() != id) continue;
 		child->SetShaderTexture(shader, texture);
 		return;
 	}
+    }
+
+    if (children_invisible)
+    {
 	for (auto* child : *children_invisible)
 	{
 		if (child->getID() != id) continue;
 		child->SetShaderTexture(shader, texture);
 		return;
+        }
 	}
 }
 
@@ -1678,28 +1710,42 @@ void reset_shader_tex(IRenderVisual* vis, int id)
 
 	if (id < 1)
 	{
+        if (children)
+        {
 		for (auto* child : *children)
 		{
 			child->ResetShaderTexture();
 		}
+        }
+
+        if (children_invisible)
+        {
 		for (auto* child : *children_invisible)
 		{
 			child->ResetShaderTexture();
 		}
+        }
 		return;
 	}
 
+    if (children)
+    {
 	for (auto* child : *children)
 	{
 		if (child->getID() != id) continue;
 		child->ResetShaderTexture();
 		return;
 	}
+    }
+
+    if (children_invisible)
+    {
 	for (auto* child : *children_invisible)
 	{
 		if (child->getID() != id) continue;
 		child->ResetShaderTexture();
 		return;
+        }
 	}
 }
 
@@ -1848,4 +1894,20 @@ void CScriptGameObject::ResetLegsShader(int id)
 
 	if (act->m_legs_controller.is_active())
 		reset_shader_tex(act->m_legs_controller.model()->dcast_RenderVisual(), id);
+}
+
+bool CScriptGameObject::IsPending()
+{
+	CHudItem* itm = smart_cast<CHudItem*>(&object());
+	if (!itm) return false;
+
+	return itm->IsPending();
+}
+
+void CScriptGameObject::SetPending(bool pending)
+{
+	CHudItem* itm = smart_cast<CHudItem*>(&object());
+	if (!itm) return;
+
+	itm->SetPending(pending);
 }
