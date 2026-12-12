@@ -682,15 +682,25 @@ void CModelPool::DeleteQueue()
 void CModelPool::DeleteQueuedDeffer()
 {
 	CollectRuntimeGeometryRetired(false);
-	xrCriticalSectionGuard guard(&deffered_del_lock);
-
-    for (dxRender_Visual* Vis : ModelsToDeleteDeffer)
-    {
-        if (Vis)
-            DeleteInternal(Vis);
-    }	
-
-	ModelsToDeleteDeffer.clear();
+	// GOYU 2026-12-12: deleting a particle group queues its children here (~CParticleGroup -> SItem::Clear ->
+	// model_Delete_Deffered). Walking ModelsToDeleteDeffer while that push_back grew it read freed memory
+	// (crash in DeleteInternal, V->Depart on 0x2492..., k02 after load). Take the queue out first, delete
+	// outside the lock, and repeat for what those deletes queued.
+	for (u32 round = 0; round < 16; ++round)
+	{
+		xr_vector<dxRender_Visual*> batch;
+		{
+			xrCriticalSectionGuard guard(&deffered_del_lock);
+			batch.swap(ModelsToDeleteDeffer);
+		}
+		if (batch.empty())
+			break;
+		for (dxRender_Visual* Vis : batch)
+		{
+			if (Vis)
+				DeleteInternal(Vis);
+		}
+	}
 }
 
 void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
