@@ -411,8 +411,9 @@ public:
 	IC GameMtlPairIt FirstMaterialPair() { return material_pairs.begin(); }
 	IC GameMtlPairIt LastMaterialPair() { return material_pairs.end(); }
 
-	// IO routines
-	void Load();
+	// IO routines. Pairs create sounds and particles: without them (pairs false) the library loads before the engine
+	// starts (-steam_audio_bake).
+	void Load(bool pairs = true);
 	bool Save();
 };
 

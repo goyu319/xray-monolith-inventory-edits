@@ -41,6 +41,8 @@
 #include "MonitorList.h"
 #include "renderdoc_integration.h"
 #include "PainterQuitWatch.h" // quitfix
+#include "../xrSound/steam_audio.h" // -steam_audio_bake (GOYU 2026-12-12, from Bodycam v0.4.1)
+#include "GameMtlLib.h"
 
 #define XRAY_MONOLITH_VERSION "X-Ray Monolith v1.5.3"
 
@@ -1243,6 +1245,24 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 
 	InitSettings();
 	Msg(SLOPRAY_ENGINE_VERSION);
+
+	// -steam_audio_bake <level>: bake the level's Steam Audio data and quit; the engine never starts.
+	// -steam_audio_bake_coarse <level>: only its coarse path layer. (GOYU 2026-12-12, from Bodycam v0.4.1)
+	{
+		const bool coarse_only = strstr(Core.Params, "-steam_audio_bake_coarse ") != nullptr;
+		LPCSTR flag = coarse_only ? "-steam_audio_bake_coarse " : "-steam_audio_bake ";
+		if (LPCSTR bake = strstr(Core.Params, flag))
+		{
+			string64 level{};
+			sscanf(bake + xr_strlen(flag), "%63s", level);
+			GMLib.Load(false);
+			xr_vector<SteamAudio::BakeMaterial> library;
+			for (GameMtlIt m = GMLib.FirstMaterial(); m != GMLib.LastMaterial(); ++m)
+				library.push_back({ u32((*m)->GetID()), (*m)->m_Name.c_str(), !!(*m)->Flags.test(SGameMtl::flPassable),
+					!!(*m)->Flags.test(SGameMtl::flDynamic) });
+			return SteamAudio::BakeLevel(level, coarse_only, library.data(), u32(library.size()));
+		}
+	}
 
 	if (IsLoadDiagnosticsEnabled())
 	{
