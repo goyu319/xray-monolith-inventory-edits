@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "ParticleEffect.h"
+#include "ParticleVisualRegistry.h"
 #ifndef _EDITOR // thermal3: the effect definition's action list (KillOld age limit = the particle lifetime), as ParticleEffectDef.cpp
 #ifndef AnsiString
 #define AnsiString std::string
@@ -236,6 +237,7 @@ void PS::OnEffectParticleDead(void*, u32, PAPI::Particle&, u32)
 //------------------------------------------------------------------------------
 CParticleEffect::CParticleEffect()
 {
+	particle_visual_registry::born(static_cast<dxRender_Visual*>(this));
 	m_HandleEffect = ParticleManager()->CreateEffect(1);
 	VERIFY(m_HandleEffect>=0);
 	m_HandleActionList = ParticleManager()->CreateActionList();
@@ -255,6 +257,7 @@ CParticleEffect::CParticleEffect()
 
 CParticleEffect::~CParticleEffect()
 {
+	particle_visual_registry::died(static_cast<dxRender_Visual*>(this));
 #if defined(USE_DX11) && !defined(_EDITOR)
 	UnregisterBloodEffect(this);
 #endif

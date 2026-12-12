@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "ModelPool.h"
+#include "ParticleVisualRegistry.h"
 #include "SkeletonRuntimeGeometry.h"
 #include "PainterBloodOwner.h"
 
@@ -697,8 +698,17 @@ void CModelPool::DeleteQueuedDeffer()
 			break;
 		for (dxRender_Visual* Vis : batch)
 		{
-			if (Vis)
-				DeleteInternal(Vis);
+			if (!Vis)
+				continue;
+			// Only particle children come through this queue; one already freed is skipped, not touched.
+			if (!particle_visual_registry::tracked(Vis))
+			{
+				static u32 skipped = 0;
+				if (++skipped <= 20 || !(skipped % 1000))
+					Msg("! [ModelPool] deferred delete skipped a visual that is already gone (%p, %u so far)", Vis, skipped);
+				continue;
+			}
+			DeleteInternal(Vis);
 		}
 	}
 }

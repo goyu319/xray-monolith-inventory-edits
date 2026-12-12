@@ -10,6 +10,7 @@
 #include "ParticleGroup.h"
 #include "PSLibrary.h"
 #include "ParticleEffect.h"
+#include "ParticleVisualRegistry.h"
 
 using namespace PS;
 
@@ -555,12 +556,14 @@ void PS::CParticleGroup::SItem::DelayDeleteChilds()
 //------------------------------------------------------------------------------
 CParticleGroup::CParticleGroup()
 {
+	particle_visual_registry::born(static_cast<dxRender_Visual*>(this));
 	m_RT_Flags.zero();
 	m_InitialPosition.set(0, 0, 0);
 }
 
 CParticleGroup::~CParticleGroup()
 {
+	particle_visual_registry::died(static_cast<dxRender_Visual*>(this));
 	xrCriticalSectionGuard guard(&onframe_lock);
 	// Msg ("!!! destoy PG");
 	for (u32 i = 0; i < items.size(); i++) items[i].Clear();
