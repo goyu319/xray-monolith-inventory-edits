@@ -754,6 +754,47 @@ void CResourceManager::Evict()
 #endif	//	USE_DX10
 }
 
+// GOYU 2026-12-12: every texture a level names is loaded into system RAM (staging) and only goes to the GPU when
+// it is first drawn. After a load that was ~6,500 textures and 14-15 GB of RAM (l03_agroprom, k00_marsh), and the
+// batched pass above (r__tex_evict_batch_size per r__tex_evict_interval frames) took minutes to get round them,
+// so the game paged (private 40 GB, working set 3-4 GB) and stuttered. This sweeps the whole map every 60 frames
+// but only drops staging textures not drawn for r__tex_staging_age_frames; a later draw reloads one on a worker,
+// as for EvictStalledTextures.
+void CResourceManager::EvictIdleStaging()
+{
+#if defined(USE_DX11)
+	if (!ps_r__tex_evict_enabled || ps_r__tex_staging_age_frames <= 0 || !RDEVICE.b_is_Ready)
+		return;
+	const u32 cur_frame = RDEVICE.dwFrame;
+	const u32 max_age = (u32)ps_r__tex_staging_age_frames;
+	u32 released = 0;
+	u64 released_bytes = 0;
+
+	creationGuard.Enter();
+	for (map_Texture::iterator I = m_textures.begin(); I != m_textures.end(); ++I)
+	{
+		CTexture* tex = I->second;
+		if (!tex->flags.bLoaded || !tex->flags.bLoadedAsStaging || tex->flags.bUser || tex->bNoEvict)
+			continue;
+		LPCSTR name = I->first;
+		if (strncmp(name, "ui\\", 3) == 0 || strncmp(name, "ui/", 3) == 0)
+			continue;
+		if (tex->cName.size() && (strstr(tex->cName.c_str(), "$user$") || strstr(tex->cName.c_str(), "$null")))
+			continue;
+		if (cur_frame - tex->dwLoadedFrame < max_age || cur_frame - tex->dwLastUsedFrame < max_age)
+			continue;
+		++released;
+		released_bytes += tex->TrueBytes ? tex->TrueBytes : tex->flags.MemoryUsage;
+		tex->Unload();
+	}
+	creationGuard.Leave();
+
+	if (released)
+		Msg("* [TexEvict] released %u idle staging textures (%llu MB of RAM, full sweep)", released,
+			released_bytes / (1024ull * 1024ull));
+#endif
+}
+
 void CResourceManager::EvictStalledTextures() {
 #if defined(USE_DX11)
   if (!ps_r__tex_evict_enabled)

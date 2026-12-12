@@ -231,6 +231,8 @@ void CRender::Render()
 
 	if ((Device.dwFrame % (u32)ps_r__tex_evict_interval) == 0)
 		dxRenderDeviceRender::Instance().Resources->EvictStalledTextures();
+	else if ((Device.dwFrame % 60u) == 30u)
+		dxRenderDeviceRender::Instance().Resources->EvictIdleStaging();
 	dxRenderDeviceRender::Instance().Resources->ResidencyFrame();
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
