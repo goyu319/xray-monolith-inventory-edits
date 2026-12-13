@@ -137,6 +137,10 @@ void cphysics_shell_scripted::script_register(lua_State* L)
 		.def("get_scale", &cphysics_shell_scripted::GetScale)
 		.def("get_mass", &cphysics_shell_scripted::GetMass)
 		.def("set_dynamic_limits", &cphysics_shell_scripted::set_DynamicLimits)
+		.def("disable_collision", &cphysics_shell_scripted::DisableCollision)
+		.def("enable_collision", &cphysics_shell_scripted::EnableCollision)
+		.def("set_ignore_static", &cphysics_shell_scripted::SetIgnoreStatic)
+		.def("set_ignore_dynamic", &cphysics_shell_scripted::SetIgnoreDynamic)
 	];
 }
 

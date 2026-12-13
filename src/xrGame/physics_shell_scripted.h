@@ -48,6 +48,14 @@ public:
 	void get_AngularVel(Fvector& velocity) const { physics_impl().get_AngularVel(velocity); }
 	void set_AngularVel(Fvector& velocity) { physics_impl().set_AngularVel(velocity); }
     void set_DynamicLimits(float l, float w) { physics_impl().set_DynamicLimits(l, w); }
+
+	// Collision control. Lets a script take an object out of the collision
+	// world without destroying it: display copies, props, ghosts, markers.
+	void DisableCollision() { physics_impl().DisableCollision(); }
+	void EnableCollision() { physics_impl().EnableCollision(); }
+	void SetIgnoreStatic() { physics_impl().SetIgnoreStatic(); }
+	void SetIgnoreDynamic() { physics_impl().SetIgnoreDynamic(); }
+
 	void freeze();
 	void unfreeze();
 	void SetScale(Fvector scale);
