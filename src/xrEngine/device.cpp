@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef STATIC_RENDERER_R4
+#include "../Layers/xrRenderPC_R4/Dlss/PersonalFrameGeneration.h"
+#endif
 #include "../xrCDB/frustum.h"
 #include "xr_ioconsole.h"
 #include "xr_input.h"
@@ -164,6 +167,9 @@ void CRenderDevice::End(void)
 	if (g_SASH.IsBenchmarkRunning())
 		g_SASH.DisplayFrame(Device.fTimeGlobal);
 	m_pRender->End();
+#ifdef STATIC_RENDERER_R4
+    personal_fg::EndPresent();
+#endif
 
 # ifdef INGAME_EDITOR
     if (load_finished && m_editor)
@@ -334,13 +340,6 @@ void mt_FreezeThread(void *ptr) {
 
 void CRenderDevice::on_idle()
 {
-    slGetNewFrameToken(Device.PCL_currentFrame);
-
-    if (Device.slDoPCL)
-    {
-        slPCLSetMarker(sl::PCLMarker::ePCLatencyPing, *Device.PCL_currentFrame);
-        Device.slDoPCL = false;
-    }
 
 	FreezeTimer.Start();
 
@@ -429,6 +428,9 @@ void CRenderDevice::on_idle()
 	// The perf hub raises the gate in seqFrame, so it holds from FrameMove to the next
 	if (frame_record_on)
 		frame_record.start = CPU::QPC();
+#ifdef STATIC_RENDERER_R4
+    personal_fg::BeginSimulation();
+#endif
 	FrameMove();
 	const bool record = frame_record_on;
 
@@ -526,14 +528,16 @@ void CRenderDevice::on_idle()
 	Device.LuaGCDone = false;
 	Device.LuaGCCount = 0;
 
-    if (SL_FAILED(res, slReflexSleep(*Device.PCL_currentFrame))) {}
-
 	secondary_tasks.run(&XRay::Engine::GameThread);
 	
 	if (record)
 		frame_record.cap[0] = CPU::QPC();
 #ifdef ECO_RENDER // ECO_RENDER START
-	if (Device.Paused() || IsMainMenuActive() || ps_framelimiter)
+	if (Device.Paused() || IsMainMenuActive() || (ps_framelimiter
+#ifdef STATIC_RENDERER_R4
+        && !personal_fg::ReflexLimitsFrames()
+#endif
+        ))
 	{
 		PROF_EVENT("Eco Render", PROF_CAT(Wait));
 
@@ -560,13 +564,14 @@ void CRenderDevice::on_idle()
 		frame_record.cap[1] = CPU::QPC();
 
 #ifndef DEDICATED_SERVER
-    slPCLSetMarker(sl::PCLMarker::eRenderSubmitStart, *Device.PCL_currentFrame);
-
 	Statistic->RenderTOTAL_Real.FrameStart();
 	Statistic->RenderTOTAL_Real.Begin();
 
 	if (b_is_Active && Begin())
 	{
+#ifdef STATIC_RENDERER_R4
+        personal_fg::BeginRender();
+#endif
 		START_PROFILE("Process seqRender", PROF_CAT(Rendering));
 		seqRender.Process(rp_Render);
 		STOP_PROFILE;
@@ -584,7 +589,6 @@ void CRenderDevice::on_idle()
 	Statistic->RenderTOTAL_Real.FrameEnd();
 	Statistic->RenderTOTAL.accum = Statistic->RenderTOTAL_Real.accum;
 
-    slPCLSetMarker(sl::PCLMarker::eRenderSubmitEnd, *Device.PCL_currentFrame);
 #endif 
 	Device.isRendering = false;
 
@@ -647,15 +651,6 @@ void CRenderDevice::message_loop()
 		if (PeekMessage(&msg, NULL, 0U, 0U, PM_REMOVE))
 		{
 			TranslateMessage(&msg);
-
-            sl::ReflexState state{};
-            if (SL_SUCCEEDED(res, slReflexGetState(state)))
-            {
-                if (state.statsWindowMessage == msg.message && Device.PCL_currentFrame)
-                {
-                    Device.slDoPCL = true;
-                }
-            }
 
 			DispatchMessage(&msg);
 			continue;

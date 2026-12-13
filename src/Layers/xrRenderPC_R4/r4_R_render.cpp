@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "Dlss/PersonalFrameGeneration.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../../xrEngine/customhud.h"
@@ -398,6 +399,9 @@ void CRender::Render()
 		Target->phase_combine();
 	}
 
+	// DLSS frame generation: the back buffer now holds the final scene without 2D UI.
+	personal_fg::CaptureHudless();
+
 	if (Details)
 		Details->details_clear();
 
@@ -552,7 +556,8 @@ void CRender::RenderToTarget(RRT target)
 	}
 
 	ID3DTexture2D* pBuffer = nullptr;
-	HW.m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (LPVOID*)&pBuffer);
+	if (FAILED(HW.GetPresentationTexture(&pBuffer)) || !pBuffer)
+		return;
 	HW.pContext->CopyResource((*RT)->pSurface, pBuffer);
 	pBuffer->Release();
 }

@@ -5,6 +5,7 @@
 #include "../xrRender/dxEnvironmentRender.h"
 
 #include "NGXWrapper.h"
+#include "Dlss/PersonalFrameGeneration.h"
 
 #define STENCIL_CULL 0
 
@@ -28,10 +29,14 @@ void CRenderTarget::DoAsyncScreenshot()
 
 
 		//HW.pDevice->CopyResource( t_ss_async, pTex );
-		ID3DTexture2D* pBuffer;
-		hr = HW.m_pSwapChain->GetBuffer(0, __uuidof( ID3D10Texture2D), (LPVOID*)&pBuffer);
+		ID3DTexture2D* pBuffer = nullptr;
+		hr = HW.GetPresentationTexture(&pBuffer); // DX12 bridge owns the real back buffer
 		// TODO: this won't work in DX11 with HDR due to texture format incompat
-		HW.pContext->CopyResource(t_ss_async, pBuffer);
+		if (SUCCEEDED(hr) && pBuffer)
+		{
+			HW.pContext->CopyResource(t_ss_async, pBuffer);
+			pBuffer->Release();
+		}
 
 
 		RImplementation.m_bMakeAsyncSS = false;
@@ -692,6 +697,10 @@ void CRenderTarget::phase_combine()
                 phase_ssfx_dlss_sharp();
                 break;
             }
+
+            // DLSS frame generation inputs: jittered render-size motion vectors and the depth
+            // copy above (rt_tempzb is cleared for the full-res HUD stencil right below).
+            personal_fg::CaptureScene(rt_tempzb->pSurface, rt_ssfx_motion_vectors->pSurface);
         }
 
         // :: SceneAA is the output --->

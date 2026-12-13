@@ -12,6 +12,10 @@
 #endif
 #pragma warning(default:4995)
 #include "../xrRender/HW.h"
+#ifdef USE_DX11
+# include "PersonalFgStartup.h"
+# include "../xrRenderPC_R4/Dlss/PersonalFrameGeneration.h"
+#endif
 #include "../../xrEngine/XR_IOConsole.h"
 #include "../../xrEngine/renderdoc_integration.h"
 #include "../../Include/xrAPI/xrAPI.h"
@@ -582,7 +586,11 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
     _RELEASE(context);
 
     // create swapchain
-    R_CHK(m_pFactory->CreateSwapChainForHwnd(pDevice, m_hWnd, &sd, &sd_fullscreen, NULL, &m_pSwapChain));
+    // DLSS frame generation: present through a D3D12 swapchain (Streamline DLSS-G) when
+    // the GPU supports it. Generation itself follows r_dlss_fg; -dxgi_old keeps native DX11.
+    R_CHK(CreatePersonalPresentation(pDevice, pContext, m_pFactory, m_hWnd, sd, sd_fullscreen,
+        &m_pSwapChain, presentationBridge, !Core.ParamsData.test(ECoreParams::dxgi_old),
+        [](const char* message) { Msg("%s", message); }));
 
     // setup colorspace
     // HDR10 (U10 output) -> DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
@@ -755,9 +763,17 @@ void CHW::DestroyDevice()
 		}
     }
     _SHOW_REF("refCount:m_pSwapChain", m_pSwapChain);
+#ifdef USE_DX11
+    personal_fg::Reset();
+    if (presentationBridge) presentationBridge->ShutdownBeforeSwapchainRelease();
+#endif
     _RELEASE(m_pSwapChain);
 
 #ifdef USE_DX11
+    pContext->ClearState();
+    pContext->Flush();
+    delete presentationBridge;
+    presentationBridge = nullptr;
     _RELEASE(pContext);
 #endif
 
@@ -784,6 +800,9 @@ void CHW::DestroyDevice()
 void CHW::Reset(HWND hwnd)
 {
 #if defined(USE_DX11)
+    personal_fg::Reset();
+    if (presentationBridge)
+        CHECK_OR_EXIT(SUCCEEDED(presentationBridge->Suspend()), "DLSS-G reset failed; restart the game; use -dxgi_old for native DX11 recovery.");
     DXGI_SWAP_CHAIN_DESC1&           cd    = m_ChainDesc;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC& cd_fs = m_ChainDescFullscreen;
 #elif defined(USE_DX10)
@@ -791,6 +810,15 @@ void CHW::Reset(HWND hwnd)
 #endif
 
     BOOL bWindowed = (g_screenmode != 2);
+#ifdef USE_DX11
+    // The DX12 presentation bridge supports windowed/borderless only.
+    if (presentationBridge && !bWindowed)
+    {
+        Msg("! [DX12 bridge] exclusive fullscreen request held in borderless mode");
+        g_screenmode = 1;
+        bWindowed = TRUE;
+    }
+#endif
 
 #if defined(USE_DX11)
     cd_fs.Windowed = bWindowed;
@@ -861,12 +889,18 @@ void CHW::Reset(HWND hwnd)
         flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     }
 
-    CHK_DX(m_pSwapChain->ResizeBuffers(
+    // Every back buffer reference must be unbound before ResizeBuffers.
+    pContext->OMSetRenderTargets(0, nullptr, nullptr);
+    const HRESULT _hr_resize = m_pSwapChain->ResizeBuffers(
         cd.BufferCount,
         cd.Width,
         cd.Height,
         cd.Format,
-        flags));
+        flags);
+    if (FAILED(_hr_resize))
+        Msg("! [CHW::Reset] ResizeBuffers hr=0x%08x removed=0x%08x", _hr_resize, pDevice->GetDeviceRemovedReason());
+    if (presentationBridge)
+        CHECK_OR_EXIT(SUCCEEDED(_hr_resize), "DX12 bridge resize failed. Restart the game; use -dxgi_old for native DX11 recovery.");
 #elif defined(USE_DX10)
 	CHK_DX(m_pSwapChain->ResizeBuffers(
 		cd.BufferCount,
@@ -1467,8 +1501,12 @@ void CHW::UpdateViews()
 
     // Create a render target view
 	//R_CHK	(pDevice->GetRenderTarget			(0,&pBaseRT));
-    ID3DTexture2D* pBuffer;
+    ID3DTexture2D* pBuffer = nullptr;
+#ifdef USE_DX11
+    R = GetPresentationTexture(&pBuffer);
+#else
 	R = m_pSwapChain->GetBuffer(0, __uuidof( ID3DTexture2D), (LPVOID*)&pBuffer);
+#endif
     R_CHK(R);
 
     R = pDevice->CreateRenderTargetView(pBuffer, NULL, &pBaseRT);
@@ -1511,4 +1549,25 @@ void CHW::UpdateViews()
 
     pDepthStencil->Release();
 }
+
+#ifdef USE_DX11
+HRESULT CHW::GetPresentationTexture(ID3D11Texture2D** texture)
+{
+    if (presentationBridge)
+        return presentationBridge->Target(pDevice, m_ChainDesc.Width, m_ChainDesc.Height, m_ChainDesc.Format, texture);
+    return m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)texture);
+}
+
+HRESULT CHW::PresentFrame(UINT interval, UINT flags)
+{
+    if (!presentationBridge) return m_pSwapChain->Present(interval, flags);
+    const HRESULT hr = presentationBridge->Present(m_pSwapChain, interval, flags);
+    if (FAILED(hr))
+    {
+        Msg("! [DX12 bridge] present failed hr=0x%08x DX11 removed=0x%08x; restart the game; use -dxgi_old for native DX11 recovery", hr, pDevice->GetDeviceRemovedReason());
+        CHECK_OR_EXIT(false, "DX12 bridge presentation failed. Restart the game; use -dxgi_old for native DX11 recovery.");
+    }
+    return hr;
+}
+#endif
 #endif

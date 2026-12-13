@@ -22,8 +22,6 @@
 
 #include "NGXWrapper.h"
 #include "FSR3Wrapper.h"
-#include "sl.h"
-#include "sl_reflex.h"
 
 CRender RImplementation;
 

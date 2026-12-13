@@ -15,8 +15,6 @@
 //#include "shader.h"
 //#include "R_Backend.h"
 
-#include "../3rd party/streamline-sdk-v2.11.1/include/sl_helpers.h"
-
 #include "../build_config_defines.h"
 
 #define VIEWPORT_NEAR  Device.ViewportNear //0.2f
@@ -75,8 +73,6 @@ public:
         DLSS = 2,
     };
 
-    sl::FrameToken* PCL_currentFrame{ 0 };
-    bool slDoPCL = false;
 
 	u32 dwPrecacheFrame;
 	BOOL b_is_Ready;

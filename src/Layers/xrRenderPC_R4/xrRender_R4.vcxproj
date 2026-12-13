@@ -824,6 +824,31 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>
+  <ItemGroup>
+    <!-- DLSS frame generation (DX12 presentation bridge, Streamline DLSS-G) and native NGX DLSS SR -->
+    <ClCompile Include="Dlss\PersonalFrameGeneration.cpp" />
+    <ClCompile Include="..\xrRenderDX10\StreamlineIntegration.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <ClCompile Include="NgxSuperResolution.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="NgxSuperResolution.h" />
+    <ClInclude Include="Dlss\PersonalFrameGeneration.h" />
+    <ClInclude Include="Dlss\PersonalFgEligibility.h" />
+    <ClInclude Include="..\xrRenderDX10\StreamlineIntegration.h" />
+    <ClInclude Include="..\xrRenderDX10\dx12PresentationBridge.h" />
+    <ClInclude Include="..\xrRenderDX10\PersonalFgInputs.h" />
+    <ClInclude Include="..\xrRenderDX10\PersonalFgStartup.h" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <Lib>
+      <AdditionalDependencies>$(xrSdkDir)DLSS\lib\nvsdk_ngx_d.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Lib>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

@@ -419,7 +419,7 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>vfw32.lib;libogg_static.lib;libtheora_static.lib;winmm.lib;OpenAL32.lib;giflib.lib;sl.interposer.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;ffx_frameinterpolation_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>vfw32.lib;libogg_static.lib;libtheora_static.lib;winmm.lib;OpenAL32.lib;giflib.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;ffx_frameinterpolation_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(OutDir)$(Platform)\Release\;$(SolutionDir)3rd party\luajit-2\src\;$(XRAY_16X_LIBS)OpenAutomate\libraries;$(SolutionDir)..\lib\$(Platform)\Release;$(SolutionDir)$(Platform)\Release;$(xrSdkDir)libraries\x64;$(xrLibDir);$(SolutionDir)3rd party\FidelityFX-SDK-release-FSR3\FidelityFX\lib\;$(SolutionDir)3rd party\streamline-sdk-v2.11.1\lib\x64\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <IgnoreSpecificDefaultLibraries>%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
       <ImportLibrary>$(xrLibDir)$(TargetName).lib</ImportLibrary>
@@ -675,7 +675,7 @@
       <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>vfw32.lib;libogg_static.lib;libtheora_static.lib;winmm.lib;OpenAL32.lib;giflib.lib;sl.interposer.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;ffx_frameinterpolation_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>vfw32.lib;libogg_static.lib;libtheora_static.lib;winmm.lib;OpenAL32.lib;giflib.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;ffx_frameinterpolation_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(OutDir)$(Platform)\Release-AVX\;$(SolutionDir)3rd party\luajit-2\src\;$(XRAY_16X_LIBS)OpenAutomate\libraries;$(SolutionDir)..\lib\$(Platform)\Release;$(SolutionDir)$(Platform)\Release;$(xrSdkDir)libraries\x64;$(xrLibDir);$(SolutionDir)3rd party\FidelityFX-SDK-release-FSR3\FidelityFX\lib\;$(SolutionDir)3rd party\streamline-sdk-v2.11.1\lib\x64\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <IgnoreSpecificDefaultLibraries>%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
       <ImportLibrary>$(xrLibDir)$(TargetName).lib</ImportLibrary>

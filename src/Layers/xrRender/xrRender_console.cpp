@@ -9,6 +9,7 @@
 #if defined(USE_DX11)
     #include "NGXWrapper.h"
     #include "FSR3Wrapper.h"
+    #include "../xrRenderDX10/dx12PresentationBridge.h"
 #endif
 
 u32 ps_Preset = 2;
@@ -465,6 +466,13 @@ Fvector4 ps_ssfx_ice_color_close = { 0.6f, 0.9f, 1.0f, 1.0f };
 Fvector3 ps_ssfx_ice_color_far = { 1, 1, 1 };
 
 int ps_ssfx_reflex = 1;
+// DLSS frame generation (Streamline DLSS-G on the DX12 presentation bridge). Default Off.
+u32 ps_r_dlss_fg = 0;
+xr_token dlss_fg_token[] = {
+    { "off", 0 },
+    { "on", 1 },
+    { 0, 0 }
+};
 Fvector3 ps_ssfx_sun_delay = { 0, 1, 2 };
 Fvector3 ps_ssfx_sun_resolution = { 1536, 2048, 2560 }; // 1024 1536 2048 2560 3072 4096
 float ps_ssfx_upscaler_sharp = 0.5;
@@ -1162,6 +1170,28 @@ public:
 };
 
 
+#if defined(USE_DX11)
+class CCC_DlssFrameGeneration : public CCC_Token
+{
+public:
+    CCC_DlssFrameGeneration(LPCSTR N, u32* V, xr_token* T) : CCC_Token(N, V, T) {}
+
+    void Execute(LPCSTR args)
+    {
+        CCC_Token::Execute(args);
+        if (!HW.pDevice)
+            return;
+        if (!HW.presentationBridge)
+            Msg("! DLSS frame generation: no presentation bridge (non-NVIDIA GPU, exclusive fullscreen at startup, -dxgi_old, or Streamline files missing in bin\\streamline). See the log at startup.");
+        else if (!HW.presentationBridge->GenerationReady())
+            Msg("! DLSS frame generation: unavailable on this GPU/driver, or disabled after a failure (restart the game).");
+        else
+            Msg("- DLSS frame generation: %s. Needs DLSS or FSR upscaling (ssfx_upscaler), MSAA off. Generation status is logged as [Personal FG].",
+                *value ? "ON" : "OFF");
+    }
+};
+#endif
+
 class CCC_NvReflex : public CCC_Token
 {
 public:
@@ -1172,40 +1202,16 @@ public:
         if (!HW.pDevice)
             return;
 
+        // Reflex runs on the DLSS frame generation bridge's Streamline runtime; the bridge
+        // picks the mode up on its next frame (personal_fg::BeginSimulation).
         if (!g_SLWrapper.SL_Reflex_Available())
         {
-            Msg("! NV Streamline : Reflex isn't available.");
+            Msg("! NV Reflex : unavailable (needs the DLSS frame generation presentation bridge; see the log at startup).");
             return;
         }
 
-        LPCSTR optionstr = "OFF";
-        sl::ReflexOptions reflexOptions = {};
-
-        switch (*value)
-        {
-        case 0:
-            reflexOptions.mode = sl::eOff;
-            break;
-        case 1:
-            reflexOptions.mode = sl::eLowLatency;
-            optionstr = "ON";
-            break;
-        case 2:
-            reflexOptions.mode = sl::eLowLatencyWithBoost;
-            optionstr = "ON+BOOST";
-            break;
-        }
-
-        reflexOptions.frameLimitUs = 0; // See docs for ReflexOptions
-        if (SL_FAILED(res, slReflexSetOptions(reflexOptions)))
-        {
-            Msg("! NV Streamline : Unable to set the Reflex option [ %s ]", sl::getResultAsStr(res));
-        }
-        else
-        {
-            Msg("- NV Streamline : Reflex set to [ %s ].", optionstr);
-        }
-
+        LPCSTR optionstr = *value == 2 ? "ON+BOOST" : (*value == 1 ? "ON" : "OFF");
+        Msg("- NV Reflex : set to [ %s ]%s.", optionstr, *value == 0 ? " (frame generation keeps Low Latency while it is active)" : "");
     }
 
     CCC_NvReflex(LPCSTR N, u32* V, xr_token* T) : CCC_Token(N, V, T)
@@ -1990,6 +1996,7 @@ void xrRender_initconsole()
 #if defined(USE_DX11)
 
     CMD3(CCC_NvReflex, "ssfx_reflex", &ps_r_nvreflex_token, nvreflex_token);
+    CMD3(CCC_DlssFrameGeneration, "r_dlss_fg", &ps_r_dlss_fg, dlss_fg_token);
 
     CMD3(CCC_DlssPreset_Mode, "ssfx_dlss_preset", &ps_r_dlsspreset_token, dlsspreset_token);
     CMD3(CCC_Upscaler_Qual, "ssfx_upscaler_resolution", &ps_r_upscaler_qual_token, upscaler_qual_token);

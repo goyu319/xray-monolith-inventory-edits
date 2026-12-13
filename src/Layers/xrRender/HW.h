@@ -9,6 +9,7 @@
 #if defined(USE_DX11)
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
+class Dx12PresentationBridge;
 #endif
 
 #include "hwcaps.h"
@@ -72,6 +73,9 @@ public:
 	ID3D11Device1*			pDevice;	//	combine with DX9 pDevice via typedef
 	ID3D11DeviceContext1*   pContext;	//	combine with DX9 pDevice via typedef
 	IDXGISwapChain1*        m_pSwapChain;
+	Dx12PresentationBridge* presentationBridge = nullptr; // DLSS frame generation presentation (null = native DX11)
+	HRESULT PresentFrame(UINT interval, UINT flags);
+	HRESULT GetPresentationTexture(ID3D11Texture2D** texture);
 	ID3D11RenderTargetView*	pBaseRT;	//	combine with DX9 pBaseRT via typedef
 	ID3D11DepthStencilView*	pBaseZB;
 	ID3DUserDefinedAnnotation* pAnnotation;
