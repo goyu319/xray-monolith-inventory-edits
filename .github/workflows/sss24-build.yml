@@ -1,0 +1,109 @@
+name: SSS24-Build
+
+on:
+  push:
+    branches: [ "sss24-base", "sss24-sa", "sss24-sa-bodycam", "sss24-fg" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sss24-build-${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  SOLUTION_FILE_PATH: src/engine-vs2026.sln
+  PACK_GAMEDATA_NAME: 00_modded_exes_gamedata.db0
+
+jobs:
+  gamedata:
+    name: Pack matching gamedata
+    runs-on: windows-2025-vs2026
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/checkout@v4
+    - name: Pack gamedata
+      working-directory: compressor
+      run: |
+        $ErrorActionPreference = "Stop"
+        New-Item -ItemType Directory -Force -Path ./gamedata | Out-Null
+        Copy-Item -Path ../gamedata/* -Destination ./gamedata -Recurse -Force
+        $packer = Start-Process -FilePath "./! compress_gamedata.cmd" -WindowStyle Hidden -Wait -PassThru
+        if ($packer.ExitCode -ne 0) { throw "gamedata packing failed: $($packer.ExitCode)" }
+        if (!(Test-Path -LiteralPath ./gamedata.db0 -PathType Leaf)) { throw "gamedata.db0 was not produced" }
+        New-Item -ItemType Directory -Force -Path ../stage/db/mods | Out-Null
+        Copy-Item -LiteralPath ./gamedata.db0 -Destination "../stage/db/mods/$env:PACK_GAMEDATA_NAME"
+    - uses: actions/upload-artifact@v4.6.0
+      with:
+        name: sss24-part-gamedata
+        path: ./stage/
+        if-no-files-found: error
+        retention-days: 1
+
+  build:
+    name: Build ${{ matrix.configuration }}
+    runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        # SSS 24 links Streamline and FSR3 into the engine only for the R4 (DX11) configurations.
+        configuration: [DX11, DX11-AVX]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - name: Configure Pagefile
+      uses: al-cheb/configure-pagefile-action@v1.3
+      with:
+        minimum-size: 8GB
+        maximum-size: 8GB
+        disk-root: "C:"
+    - uses: actions/checkout@v4
+    - name: Init submodules
+      uses: snickerbockers/submodules-init@v4
+    - uses: microsoft/setup-msbuild@v3
+      with:
+        vs-version: '[18.0, 19.0)'
+        msbuild-architecture: "x64"
+    - name: Build executable
+      run: |
+        msbuild /m /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 $env:SOLUTION_FILE_PATH
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Stage executable and symbols
+      run: |
+        $ErrorActionPreference = "Stop"
+        $stem = "Anomaly" + "${{ matrix.configuration }}".Replace("-", "")
+        New-Item -ItemType Directory -Force -Path ./stage/bin | Out-Null
+        foreach ($ext in @("exe", "pdb")) {
+          $source = "./_build/_game/bin_dbg/$stem.$ext"
+          if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing required file: $source" }
+          Copy-Item -LiteralPath $source -Destination ./stage/bin/
+        }
+    - uses: actions/upload-artifact@v4.6.0
+      with:
+        name: sss24-part-${{ matrix.configuration }}
+        path: ./stage/
+        if-no-files-found: error
+        retention-days: 1
+
+  package:
+    name: Package
+    needs: [build, gamedata]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: sss24-part-*
+        merge-multiple: true
+        path: ./package
+    # One ZIP with bin/ and db/ at its root. The Streamline, DLSS and Reflex DLLs come from the
+    # SSS 24 release (MANUAL INSTALLATION - MODDED EXE/bin/Anomaly 1.5.3).
+    - uses: actions/upload-artifact@v4.6.0
+      with:
+        name: ${{ github.ref_name }}-DX11
+        path: ./package/
+        if-no-files-found: error
+        retention-days: 14
