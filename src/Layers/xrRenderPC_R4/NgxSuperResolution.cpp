@@ -94,12 +94,13 @@ bool Create(const Settings& s)
     }
 
     // Parameters survive feature re-creation: overwrite every mode's preset hint.
-    for (const auto* hint : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+    const char* const hints[] = {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
         NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
         NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
         NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
         NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
-        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality})
+        NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality};
+    for (const char* hint : hints)
         g_parameters->Set(hint, s.preset);
 
     NVSDK_NGX_DLSS_Create_Params create = {};
