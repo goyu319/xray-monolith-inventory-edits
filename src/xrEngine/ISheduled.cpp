@@ -2,11 +2,15 @@
 #include "xrSheduler.h"
 #include "xr_object.h"
 
+void SheduledLive_Add(const ISheduled* o);
+void SheduledLive_Remove(const ISheduled* o);
+
 ISheduled::ISheduled()
 {
 	shedule.t_min = 20;
 	shedule.t_max = 1000;
 	shedule.b_locked = FALSE;
+	SheduledLive_Add(this);
 #ifdef DEBUG
     dbg_startframe = 1;
     dbg_update_shedule = 0;
@@ -26,6 +30,7 @@ ISheduled::~ISheduled()
 #ifndef DEBUG
 	Engine.Sheduler.Unregister(this);
 #endif // DEBUG
+	SheduledLive_Remove(this);
 }
 
 void ISheduled::shedule_register()
