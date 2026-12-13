@@ -130,23 +130,35 @@ bool CSheduler::internal_Unregister(ISheduled* O, BOOL RT, bool warn_on_not_foun
 {
 	//the object may be already dead
 	//VERIFY (!O->shedule.b_locked) ;
+	// GOYU 2026-12-13: remove EVERY entry for O, not just the first. An object that ended up
+	// in the queue twice kept its second entry after it was freed, and ProcessStep then called
+	// shedule_Needed() through a dead pointer (l05_bar, read at 0x20, xrSheduler.cpp:372).
+	// Duplicates are logged so the double registration can be traced.
 	if (RT)
 	{
-		for (u32 i = 0; i < ItemsRT.size(); i++)
+		u32 found = 0;
+		for (u32 i = 0; i < ItemsRT.size(); )
 		{
 			if (ItemsRT[i].Object == O)
 			{
 				ItemsRT.erase(ItemsRT.begin() + i);
-				return (true);
+				++found;
 			}
+			else
+				++i;
 		}
+		if (found > 1)
+			Msg("! [Sheduler] RT object %p was queued %u times; all entries removed", (void*)O, found);
+		if (found)
+			return (true);
 	}
 	else
 	{
+		u32 found = 0;
 		if (m_current_step_obj == O)
 		{
 			m_current_step_obj = NULL;
-			return true;
+			++found;
 		}
 
 		xrSRWLockGuard g(ItemsLock);
@@ -155,9 +167,13 @@ bool CSheduler::internal_Unregister(ISheduled* O, BOOL RT, bool warn_on_not_foun
 			if (Items[i].Object == O)
 			{
 				Items[i].Object = NULL;
-				return (true);
+				++found;
 			}
 		}
+		if (found > 1)
+			Msg("! [Sheduler] object %p was queued %u times; all entries removed", (void*)O, found);
+		if (found)
+			return (true);
 	}
 
 #ifdef DEBUG
