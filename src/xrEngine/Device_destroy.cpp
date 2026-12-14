@@ -29,6 +29,7 @@ void CRenderDevice::Destroy(void)
 {
 	if (!b_is_Ready) return;
 
+
 	Log("Destroying Direct3D...");
 
 	ShowCursor(TRUE);
@@ -82,6 +83,8 @@ void CRenderDevice::Reset(bool precache)
 
 	m_imgui.OnDeviceResetBegin();
 
+    Device_CalcUpscaling();
+
 	u32 dwWidth_before = dwWidth;
 	u32 dwHeight_before = dwHeight;
 
@@ -131,6 +134,7 @@ void CRenderDevice::Reset(bool precache)
 
 	m_imgui.OnDeviceResetEnd();
 	use_reshade = init_reshade();
+
 }
 
 bool CRenderDevice::ChangeOutputMonitor(HMONITOR hTargetMon)

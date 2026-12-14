@@ -94,6 +94,7 @@ public:
 	void PrepareGrassFrameState();
 	void InvalidateGrassFrameState();
 
+    u32 ssfx_rain;
 	CPerlinNoise1D* PerlinNoise1D;
 
 	struct grass_data
@@ -119,7 +120,7 @@ public:
 		u32 render_bender_count;
 		u32 render_frame;
 	} grass_shader_data;
-
+ 
 public:
 	void destroy_particles(bool all_particles);
 

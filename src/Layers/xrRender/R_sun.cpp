@@ -120,6 +120,14 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 	Fvector3& cull_COP = cascade.cull_COP;
 	Fmatrix& cull_xform = cascade.cull_xform;
 
+    float smapsize = float(o.smapsize);
+
+#if defined(USE_DX11)
+    if (RImplementation.o.ssfx_core)
+        if (TargetMain->rt_sun_smap_depth[cascade_ind])
+            smapsize = float(TargetMain->rt_sun_smap_depth[cascade_ind]->dwWidth);
+#endif
+
 	{
 		PROF_EVENT("Render Cascade: Prepass");
 
@@ -203,7 +211,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 																map_size * 0.5f, 0.1, dist + map_size);
 
 			// build viewport xform
-			float view_dim = float(o.smapsize);
+            float view_dim = smapsize;
 			Fmatrix m_viewport = {
 				view_dim / 2.f, 0.0f, 0.0f, 0.0f,
 				0.0f, -view_dim / 2.f, 0.0f, 0.0f,
@@ -303,7 +311,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 
 			cascade.xform = cull_xform;
 
-			s32 limit = o.smapsize - 1;
+			s32 limit = smapsize - 1;
 			fuckingsun->X.D.minX = 0;
 			fuckingsun->X.D.maxX = limit;
 			fuckingsun->X.D.minY = 0;
@@ -314,6 +322,25 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 		}
 	}
 
+#if defined(USE_DX11)
+    // SSS24: each cascade can skip shadow map updates (ssfx_cascades_delay) and reuse the last matrix
+    bool RenderSMAP = true;
+
+    if (RImplementation.o.ssfx_core)
+    {
+        if (Device.dwFrame <= m_sun_frame[cascade_ind])
+            RenderSMAP = false;
+        else
+        {
+            m_sun_frame[cascade_ind] = Device.dwFrame + ps_ssfx_sun_delay[cascade_ind];
+            m_sun_savematrix[cascade_ind] = cull_xform;
+        }
+        fuckingsun->X.D.combine = m_sun_savematrix[cascade_ind];
+    }
+
+    if (RenderSMAP)
+    {
+#endif
 	// Begin SMAP-render
     {
         PROF_EVENT("Render Cascade: SMAP traverse");
@@ -344,7 +371,11 @@ void CRender::render_sun_cascade(u32 cascade_ind)
             if (bDeffered_Shadows || bForward_Shadows)
             {
                 sun_sub_begin(SUN_SUB_SMAP);
+#if defined(USE_DX11)
+                Target->phase_smap_direct(fuckingsun, RImplementation.o.ssfx_core ? cascade_ind : SE_SUN_FAR);
+#else
                 Target->phase_smap_direct(fuckingsun, SE_SUN_FAR);
+#endif
                 RCache.set_xform_world(Fidentity);
                 RCache.set_xform_view(Fidentity);
                 RCache.set_xform_project(fuckingsun->X.D.combine);
@@ -383,6 +414,9 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 
         // End SMAP-render
     }	
+#if defined(USE_DX11)
+    }
+#endif
 
 	// Accumulate
 	PROF_EVENT("Render Cascade: Accumulate");
@@ -406,7 +440,7 @@ void CRender::render_sun_cascade(u32 cascade_ind)
 #if defined(USE_DX10) || defined(USE_DX11)
 		PIX_EVENT(SE_SUN_NEAR_MINMAX_GENERATE);
 #endif
-		Target->create_minmax_SM();
+		Target->create_minmax_SM(cascade_ind);
 		sun_sub_end(SUN_SUB_MINMAX);
 	}
 #endif

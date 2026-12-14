@@ -62,6 +62,20 @@ public:
 	u32 clientWidth;
 	u32 clientHeight;
 
+    u32 Target_Width;
+    u32 Target_Height;
+    u32 Real_Width;
+    u32 Real_Height;
+
+    float Current_RenderScale = 1.0f;
+
+    typedef enum Upscalers
+    {
+        NONE = 0,
+        FSR = 1,
+        DLSS = 2,
+    };
+
 	u32 dwPrecacheFrame;
 	BOOL b_is_Ready;
 	BOOL b_is_Active;
@@ -87,6 +101,8 @@ public:
 	u32 dwTimeDelta;
 	u32 dwTimeGlobal;
 	u32 dwTimeContinual;
+
+    Fvector2 HaltonJittering[72];
 
 	Fvector vCameraPosition;
 	Fvector vCameraDirection;
@@ -599,6 +615,17 @@ public:
 		mFullTransform.transform(v_res2, Fvector(C).mad(vCameraRight, R));
 		return v_res1.sub(v_res2).magnitude();
 	}
+
+    // SSS24 render scale: the SSS24 upscaler is not used (smoke DLSS/FSR do the upscaling), so the
+    // SSS24 "real" resolution is always the display resolution.
+    IC void Device_CalcUpscaling()
+    {
+        Target_Width = dwWidth;
+        Target_Height = dwHeight;
+        Real_Width = Target_Width;
+        Real_Height = Target_Height;
+        Current_RenderScale = 1.0f;
+    }
 
 public:
 	void xr_stdcall on_idle();

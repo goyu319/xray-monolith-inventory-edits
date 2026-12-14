@@ -187,7 +187,6 @@ void CRender::Render()
 	GMBase.RGraph.hasNativeHudAttachments = false;
 
 	rmNormal();
-
 	bool _menu_pp = g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false;
 	if (_menu_pp)
 	{
@@ -214,6 +213,8 @@ void CRender::Render()
 
 	if (m_bFirstFrameAfterReset)
 	{
+        UpdateSSFXTerrain_Textures = true;
+
 		for (light* L : v_all_lights)//critical!!!
 			L->m_moving_frames = 0;
 
@@ -362,6 +363,14 @@ void CRender::renderGBuffer(bool clearGraph)
 		Target->phase_scene_begin();
 		GMBase.r_dsgraph_render_static(0, clearGraph);
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph);
+
+        // SSS24 ice: frozen water is drawn into the gbuffer
+        if (RImplementation.o.ssfx_ice)
+        {
+            HW.pContext->CopyResource(Target->rt_ssfx_temp->pSurface, Target->rt_Color->pSurface);
+            HW.pContext->CopyResource(Target->rt_ssfx_accum->pSurface, Target->rt_Position->pSurface);
+            GMBase.r_dsgraph_render_water(clearGraph);
+        }
 		Target->disable_aniso();
 	}
 
@@ -404,6 +413,23 @@ void CRender::renderGBuffer(bool clearGraph)
 		PIX_EVENT_C(DEFER_PART1_SPLIT, dx10_marker_gbuffer);
 		// level
 		Target->phase_scene_begin();
+		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
+		if (Details && !(svp_pass && ps_r__svp_skip_grass))
+		{
+			// keep the grass visible set on the main drain when the SVP pass draws it second
+			extern bool g_svp_defer_detail_clear;
+			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
+			// the scope grass draws only the slot spans the scope view keeps
+			if (svp_pass)
+				Details->svp_Begin(svp_full);
+			Details->Render();
+			if (svp_pass)
+				Details->svp_End();
+			g_svp_defer_detail_clear = false;
+		}
+		// SSS24: position without the HUD for ssfx_special_pos (read as $user$accum)
+		if (RImplementation.o.ssfx_special_pos)
+			HW.pContext->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
 		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
 		{
 			GMBase.r_dsgraph_capture_hud();
@@ -498,20 +524,6 @@ void CRender::renderGBuffer(bool clearGraph)
 			svp_stats::cpu_end(svp_stats::CPU_HUD);
 		}
 		GMBase.r_dsgraph_render_lods(true, clearGraph);
-		// pip r__svp_skip_grass drops the near-grass field on the scope pass (mostly off a zoomed cone)
-		if (Details && !(svp_pass && ps_r__svp_skip_grass))
-		{
-			// keep the grass visible set on the main drain when the SVP pass draws it second
-			extern bool g_svp_defer_detail_clear;
-			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
-			// the scope grass draws only the slot spans the scope view keeps
-			if (svp_pass)
-				Details->svp_Begin(svp_full);
-			Details->Render();
-			if (svp_pass)
-				Details->svp_End();
-			g_svp_defer_detail_clear = false;
-		}
 		if (!svp_pass) Target->phase_scope_glass_deferred();
 		Target->phase_scene_end();
 	}
@@ -544,6 +556,18 @@ void CRender::renderGBuffer(bool clearGraph)
 		Target->mark_msaa_edges();
 	}
 
+    if (RImplementation.o.ssfx_core) // SSS24 extra buffers
+    {
+        if (RImplementation.o.ssfx_special_pos)
+            Target->phase_ssfx_special_pos();
+
+        if (RImplementation.o.ssfx_terrain_build && UpdateSSFXTerrain_Textures && Target == TargetMain)
+        {
+            UpdateSSFXTerrain_Textures = false;
+            Target->phase_ssfx_build_terrain();
+        }
+    }
+
 	//	TODO: DX10: Implement DX10 rain.
 	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
 	{
@@ -554,13 +578,20 @@ void CRender::renderGBuffer(bool clearGraph)
 	{
 		// Save previus and current matrices
 		{
-			static Fmatrix mm_saved_viewproj;
+			static Fmatrix mm_saved_viewproj, mm_prev_to_cur;
 
 			if (!Device.m_SecondViewport.IsSVPFrame())
 			{
 				Target->Matrix_previous.mul(mm_saved_viewproj, Device.mInvView);
 				Target->Matrix_current.set(Device.mProject);
 				mm_saved_viewproj.set(Device.mFullTransform);
+
+                Fmatrix inv_prev;
+                inv_prev.invert(mm_prev_to_cur);               
+                mm_prev_to_cur.mul_43(Device.mView, inv_prev); 
+                Target->Matrix_Prev_to_Cur.set(mm_prev_to_cur);
+
+                mm_prev_to_cur.set(Device.mView);
 			}
 			else if (svp_pass)
 			{
@@ -630,7 +661,9 @@ void CRender::share_main_smaps()
 		return;
 	for (auto& r : TargetMain->RenderTargetRemaps)
 		if (r.second == TargetMain->rt_smap_depth ||
-			(TargetMain->rt_smap_depth_minmax && r.second == TargetMain->rt_smap_depth_minmax))
+			(TargetMain->rt_smap_depth_minmax && r.second == TargetMain->rt_smap_depth_minmax) ||
+			(TargetMain->rt_sun_smap_depth[0] && (r.second == TargetMain->rt_sun_smap_depth[0] // SSS24 per-cascade sun maps
+				|| r.second == TargetMain->rt_sun_smap_depth[1] || r.second == TargetMain->rt_sun_smap_depth[2])))
 			r.first->surface_set(r.second->pSurface);
 	RCache.Invalidate();
 }
@@ -779,7 +812,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	}
 
 	{
-		if (RImplementation.o.ssfx_volumetric)
+		if (RImplementation.o.ssfx_volumetric && RImplementation.o.advancedpp)
 		{
 			PIX_EVENT(phase_ssfx_volumetric_blur);
 			Target->phase_ssfx_volumetric_blur();

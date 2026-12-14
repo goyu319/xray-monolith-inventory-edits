@@ -377,6 +377,9 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 			return;
 		}
 	}
+
+    // SSS24 'afterupscaling' shaders draw in the normal pass here: the upscaler is the smoke DLSS/FSR chain
+
 #endif
     if (get_HUD() && val_fCustomFOV != 0.f)
     {
@@ -609,7 +612,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 
 	// Water rendering
 #if RENDER==R_R4
-	if (sh->flags.isWater && RImplementation.o.ssfx_water)
+    if (sh->flags.isWater && (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice))
 	{
 		RGraph.mapWater.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh, false);
 		return;

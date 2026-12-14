@@ -13,6 +13,7 @@
 #include "../xrRender/SkeletonX.h"
 #include "../xrRender/PainterFire.h"
 
+
 #define STENCIL_CULL 0
 
 namespace
@@ -646,23 +647,32 @@ void CRenderTarget::phase_combine()
 		HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
 		svp_copy_end(SVP_CP_SCENE);
 
-		// Water SSR Blur
-		{
-			PIX_EVENT(phase_ssfx_water_blur);
-			phase_ssfx_water_blur();
-		}
+        if (RImplementation.o.ssfx_special_pos) // SSS24 rain ripples
+            phase_ssfx_rain_ripples();
 
-		// Water waves
-		{
-			PIX_EVENT(phase_ssfx_water_waves);
-			phase_ssfx_water_waves();
-		}
+        if (!RImplementation.o.ssfx_ice) // Disable waves phase
+        {
+            if (RImplementation.GMBase.RGraph.mapWater.size() > 0)
+            {
+                // Water SSR Blur
+                {
+                    PIX_EVENT(phase_ssfx_water_blur);
+                    phase_ssfx_water_blur();
+                }
+
+                // Water waves
+                {
+                    PIX_EVENT(phase_ssfx_water_waves);
+                    phase_ssfx_water_waves();
+                }
+            }
+        }
 	}
 
 	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Generic_0, 0, 0, u_SceneDepth());
+		u_setrt(rt_Generic_0, 0, RImplementation.o.ssfx_special_pos ? rt_ssfx_motion_vectors : ref_rt(), u_SceneDepth()); // SSS24: forward MRT 2 = HUD mask / material ID
 	else
-		u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+		u_setrt(rt_Generic_0_r, 0, RImplementation.o.ssfx_special_pos ? rt_ssfx_motion_vectors : ref_rt(), rt_MSAADepth->pZRT);
 
 	// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
 	// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the

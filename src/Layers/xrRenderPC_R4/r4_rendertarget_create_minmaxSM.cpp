@@ -1,7 +1,18 @@
 #include "stdafx.h"
 
-void CRenderTarget::create_minmax_SM()
+void CRenderTarget::create_minmax_SM(u32 cascade)
 {
+	// SSS24: each sun cascade has its own shadow map, read the one this cascade just rendered
+	if (RImplementation.o.ssfx_core && s_create_minmax_sm)
+	{
+		const u32 c = cascade < 3 ? cascade : 2;
+		LPCSTR smap_name[] = { r2_RT_sun_smap_depth0, r2_RT_sun_smap_depth1, r2_RT_sun_smap_depth2 };
+		STextureList* T = &*s_create_minmax_sm->E[0]->passes[0]->T;
+		for (auto& loader : *T)
+			if (loader.first == 0)
+				loader.second.create(smap_name[c]);
+	}
+
 	u32 Offset;
 	float d_Z = EPS_S, d_W = 1.f;
 	u32 C = color_rgba(255, 255, 255, 255);

@@ -593,6 +593,16 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		RCache.set_c("m_shadow", m_shadow);
 		RCache.set_c("m_sunmask", m_clouds_shadow);
 
+        if (RImplementation.o.ssfx_core && sub_phase < 3)
+        {
+            // the PiP target has no sun maps of its own, it reads the main ones
+            const ref_rt& sm = rt_sun_smap_depth[sub_phase] ? rt_sun_smap_depth[sub_phase] : RImplementation.TargetMain->rt_sun_smap_depth[sub_phase];
+            if (sm)
+                RCache.set_c("m_SMAP_res", float(sm->dwWidth), 0.f, 0.f, 0.f);
+        }
+
+        RCache.set_c("m_cascade_id", sub_phase + 1, 0, 0, 0);
+
 		if (sub_phase == SE_SUN_FAR)
 		{
 			Fvector3 view_viewspace;
@@ -1235,14 +1245,21 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 	{
 		// minmax and non-minmax pick a different Element, cache both by identity
 		static ref_selement resolved_for = nullptr;
-		if (!ps_r__light_lean || resolved_for != Element)
+		static u32 resolved_phase = u32(-1); // SSS24: the shadow map differs per cascade
+		if (!ps_r__light_lean || resolved_for != Element || (RImplementation.o.ssfx_core && resolved_phase != sub_phase))
 		{
 			char* pszSMapName;
 			BOOL b_HW_smap = RImplementation.o.HW_smap;
 			BOOL b_HW_PCF = RImplementation.o.HW_smap_PCF;
 			if (b_HW_smap)
 			{
-				if (b_HW_PCF) pszSMapName = r2_RT_smap_depth;
+				if (RImplementation.o.ssfx_core && sub_phase < 3)
+				{
+					// SSS24: each sun cascade has its own shadow map
+					char* smap_name[] = { r2_RT_sun_smap_depth0, r2_RT_sun_smap_depth1, r2_RT_sun_smap_depth2 };
+					pszSMapName = smap_name[sub_phase];
+				}
+				else if (b_HW_PCF) pszSMapName = r2_RT_smap_depth;
 				else pszSMapName = r2_RT_smap_depth;
 			}
 			else pszSMapName = r2_RT_smap_surf;
@@ -1263,7 +1280,10 @@ void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 Offset, con
 				}
 			}
 			if (ps_r__light_lean)
+			{
 				resolved_for = Element;
+				resolved_phase = sub_phase;
+			}
 		}
 	}
 

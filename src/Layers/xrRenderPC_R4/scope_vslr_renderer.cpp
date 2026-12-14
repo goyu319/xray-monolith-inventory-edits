@@ -491,12 +491,18 @@ void ScopeVslr::capture_mirror(CRenderTarget& target, IRenderable& viewer, const
 void ScopeVslr::keep_sun_shadow(float bias)
 {
     const auto* main = RImplementation.TargetMain;
-    if (!main || !main->rt_smap_depth) return;
+    if (!main) return;
+    // SSS24 keeps each sun cascade in its own map (the far one is [2]), sized by ssfx_cascades_resolution
+    const ref_rt& source = (RImplementation.o.ssfx_core && main->rt_sun_smap_depth[2])
+        ? main->rt_sun_smap_depth[2] : main->rt_smap_depth;
+    if (!source || !source->pSurface) return;
+    if (sun_shadow_ && sun_shadow_->dwWidth != source->dwWidth)
+        sun_shadow_.destroy();
     if (!sun_shadow_)
-        sun_shadow_.create(sun_shadow_texture, RImplementation.o.smapsize, RImplementation.o.smapsize,
+        sun_shadow_.create(sun_shadow_texture, source->dwWidth, source->dwHeight,
             (D3DFORMAT)RImplementation.o.HW_smap_FORMAT);
     if (!sun_shadow_->pSurface) return;
-    HW.pContext->CopyResource(sun_shadow_->pSurface, main->rt_smap_depth->pSurface);
+    HW.pContext->CopyResource(sun_shadow_->pSurface, source->pSurface);
     // As the installed far-cascade accumulation builds m_shadow (accum_direct_cascade), in world space.
     const light* sun = (light*)RImplementation.Lights.sun_adapted._get();
     const Fmatrix adjust = {

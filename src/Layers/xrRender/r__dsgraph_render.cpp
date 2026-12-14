@@ -283,7 +283,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
         return;
 
     std::sort(graph.begin(), graph.end());
-
+    
 	for (auto& item : graph)
 	{
 		if (svp_cull_reject(item.pVisual, item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
@@ -962,6 +962,10 @@ void CDSGraphManager::r_dsgraph_render_water_ssr()
 void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 {
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
+
+    if (RGraph.mapWater.empty())
+        return;
+
     std::sort(RGraph.mapWater.begin(), RGraph.mapWater.end());
 	// docked once, and the wind is frame constant so the whole setup is loop invariant
 	static shared_str c_wind_setup = "wind_setup";
@@ -973,10 +977,13 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		VERIFY(V);
 
 #ifdef USE_DX11
-		if (RImplementation.o.ssfx_water)
-		{
-			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
-		}
+        if (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice)
+        {
+            if (!RImplementation.o.ssfx_ice)
+                RCache.set_Shader(RImplementation.Target->s_ssfx_water);
+            else
+                RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
+        }
 #endif
 
 		RCache.set_xform_world(*N.pMatrix);
@@ -993,6 +1000,9 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 	if (clearGraph)
 		RGraph.mapWater.clear();
 }
+
+
+
 
 //////////////////////////////////////////////////////////////////////////
 // strict-sorted render
