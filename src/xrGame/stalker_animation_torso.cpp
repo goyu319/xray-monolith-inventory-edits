@@ -224,6 +224,8 @@ MotionID CStalkerAnimationManager::weapon_animation(u32 slot, const EBodyState& 
 				return (animation[4].A[animation[4].A.size() > 1 ? 1 : 0]);
 			case CWeapon::eSubstateReloadEnd:
 				return (animation[4].A[animation[4].A.size() > 2 ? 2 : 0]);
+			case CWeapon::eSubstateReloadUnjam:
+				return (animation[4].A[animation[4].A.size() > 2 ? 2 : 0]);
 
 			default: NODEFAULT;
 			}
