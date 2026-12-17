@@ -212,14 +212,18 @@ MotionID CStalkerAnimationManager::weapon_animation(u32 slot, const EBodyState& 
 	{
 	case CWeapon::eReload:
 		{
+			// painter: a slot whose bank has fewer reload stages than the weapon's reload (K98: 1 clip, 3 stages) used to
+			// read past the vector; fall back to the first stage, and to the aim torso when the slot has no reload at all
+			if (animation[4].A.empty())
+				return (unknown_object_animation(slot, body_state));
 			switch (m_weapon->GetReloadState())
 			{
 			case CWeapon::eSubstateReloadBegin:
 				return (animation[4].A[0]);
 			case CWeapon::eSubstateReloadInProcess:
-				return (animation[4].A[1]);
+				return (animation[4].A[animation[4].A.size() > 1 ? 1 : 0]);
 			case CWeapon::eSubstateReloadEnd:
-				return (animation[4].A[2]);
+				return (animation[4].A[animation[4].A.size() > 2 ? 2 : 0]);
 
 			default: NODEFAULT;
 			}
@@ -392,16 +396,21 @@ MotionID CStalkerAnimationManager::assign_torso_animation()
 
 	fill_object_info();
 
+	// painter: keep the slot inside the torso table (binoculars report slot 13 of an 11-entry table: out-of-bounds read)
+	u32 slot = object_slot();
+	if (slot >= m_data_storage->m_part_animations.A[body_state].m_torso.A.size())
+		slot = 0;
+
 	if (m_weapon)
 	{
 		if (!strapped())
-			return (weapon_animation(object_slot(), body_state));
+			return (weapon_animation(slot, body_state));
 
 		return (no_object_animation(body_state));
 	}
 
 	if (m_missile)
-		return (missile_animation(object_slot(), body_state));
+		return (missile_animation(slot, body_state));
 
-	return (unknown_object_animation(object_slot(), body_state));
+	return (unknown_object_animation(slot, body_state));
 }

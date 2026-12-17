@@ -3,6 +3,9 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
+#include "../Layers/xrRender/BloodNativeProfile.h"
+#include "../Layers/xrRender/PainterHitMain.h" // triggerhitch
+#include "painter_voxel/BodyHitOutcomes.h" // hitlogquiet
 #include "Level.h"
 #include "Level_Bullet_Manager.h"
 #include "game_cl_base.h"
@@ -14,6 +17,33 @@
 #include "reward_event_generator.h"
 #include "material_manager.h"
 #include "Weapon.h"
+#include "PhysicsSkeletonObject.h" // piecehit
+#include "AI/Stalker/ai_stalker.h" // bodypass
+#include "CharacterPhysicsSupport.h" // bodypass
+extern int painter_body_pass; // bodypass: console painter_body_pass (1 default, 0 off)
+// bodypass: one line per bullet that flew past a dead body's lost part (at most 20 a second), with the count
+static void painter_body_passed(const CObject& body, const SBullet& bullet, u16 bone, float range)
+{
+	if (!body_hit_outcomes::log_on) return; // hitlogquiet
+	static u32 passed = 0, window = 0, lines = 0;
+	++passed;
+	if (Device.dwTimeGlobal - window >= 1000) { window = Device.dwTimeGlobal; lines = 0; }
+	if (++lines > 20) return;
+	Msg("[painter_body_hit] body=%u bullet=%u bone=%u phase=passed reason=lost_part_no_flesh range=%.2f passed=%u",
+	    unsigned(body.ID()), unsigned(bullet.m_dwID), unsigned(bone), range, passed);
+}
+extern int painter_piece_pass; // piecehit: console painter_piece_pass (1 default, 0 off)
+// piecehit: one line per bullet that flew past a piece where the piece holds no flesh (at most 20 a second), with the count
+static void painter_piece_passed(const CObject& piece, const SBullet& bullet, u16 bone, float range)
+{
+	if (!body_hit_outcomes::log_on) return; // hitlogquiet
+	static u32 passed = 0, window = 0, lines = 0;
+	++passed;
+	if (Device.dwTimeGlobal - window >= 1000) { window = Device.dwTimeGlobal; lines = 0; }
+	if (++lines > 20) return;
+	Msg("[painter_piece_hit] piece=%u bullet=%u bone=%u phase=passed reason=no_flesh_in_struck_shape range=%.2f passed=%u",
+	    unsigned(piece.ID()), unsigned(bullet.m_dwID), unsigned(bone), range, passed);
+}
 
 #include "../Include/xrRender/UIRender.h"
 #include "../Include/xrRender/Kinematics.h"
@@ -68,6 +98,7 @@ void SBullet::Init(const Fvector& position,
 	VERIFY(speed > 0.f);
 
 	start_position = position;
+	shot_origin = position;
 	start_velocity.mul(direction, starting_speed);
 	born_time = Device.dwTimeGlobal;
 	life_time = 0.f;
@@ -88,6 +119,10 @@ void SBullet::Init(const Fvector& position,
 	hit_type = e_hit_type;
 
 	armor_piercing = cartridge.param_s.kAP;
+	ammo.assign(cartridge.m_ammoSect.c_str(),cartridge.param_s.buckShot,
+		armor_piercing,hit_param.power);
+	if (ammo.valid()) ammo.shot_id = painter_cartridge::Scope::for_source(&cartridge);
+	painter_fragment=ammo.valid()?PainterFragmentSource{}:painter_fragment_source::captured();
 	air_resistance = cartridge.param_s.kAirRes * air_resistance_factor;
 	wallmark_size = cartridge.param_s.fWallmarkSize;
 	m_u8ColorID = cartridge.param_s.u8ColorID;
@@ -312,6 +347,7 @@ void CBulletManager::AddBullet(const Fvector& position,
 
 void CBulletManager::UpdateWorkload()
 {
+	BloodNativeProfile::Scope bloodUpdate(BloodNativeProfile::Stage::BulletUpdate);
 	PROF_EVENT("CBulletManager::UpdateWorkload", PROF_CAT(Physics));
 	//	VERIFY						( m_thread_id == GetCurrentThreadId() );
 
@@ -859,6 +895,28 @@ BOOL CBulletManager::firetrace_callback(collide::rq_result& result, LPVOID param
     }
 #endif
 
+	if (painter_piece_pass && result.range > 0.f)
+		if (auto* piece = smart_cast<CPhysicsSkeletonObject*>(result.O))
+		{
+			const Fvector ray_dir = Fvector().sub(collide_position, bullet.bullet_pos).normalize_safe();
+			if (piece->PainterPieceFleshOnRay(bullet.bullet_pos, ray_dir, result.range, u16(result.element)) == 2)
+			{
+				painter_piece_passed(*result.O, bullet, u16(result.element), result.range);
+				return (TRUE);
+			}
+		}
+	if (painter_body_pass && result.range > 0.f)
+		if (auto* body = smart_cast<CAI_Stalker*>(result.O))
+			if (!body->g_Alive())
+				if (auto* support = body->character_physics_support())
+				{
+					const Fvector ray_dir = Fvector().sub(collide_position, bullet.bullet_pos).normalize_safe();
+					if (support->PainterFleshOnRay(bullet.bullet_pos, ray_dir, result.range, u16(result.element)) == 2)
+					{
+						painter_body_passed(*result.O, bullet, u16(result.element), result.range);
+						return (TRUE);
+					}
+				}
 	CBoneData const& bone_data = kinematics->LL_GetData((u16)result.element);
 	bullet_manager.RegisterEvent(EVENT_HIT, TRUE, &bullet, collide_position, result, bone_data.game_mtl_idx);
 	return (FALSE);
@@ -931,6 +989,32 @@ bool CBulletManager::trajectory_check_error(
 	return (false);
 }
 
+// QUARK (port): CBulletOnUpdate is always defined by callbacks_gameobject and only forwards to bullet_on_update,
+// which usually has no listeners. Ask axr_main once a frame and skip the per-bullet table and Lua call when nobody
+// listens. Older gamedata without axr_main.callback_has_listeners keeps calling it.
+static bool goyu_bullet_update_hook_active()
+{
+	static u32 frame = u32(-1);
+	static bool active = true;
+	if (frame == Device.dwFrame)
+		return active;
+	frame = Device.dwFrame;
+	active = true;
+	::luabind::functor<bool> has_listeners;
+	if (ai().script_engine().functor("axr_main.callback_has_listeners", has_listeners))
+	{
+		try
+		{
+			active = has_listeners("bullet_on_update");
+		}
+		catch (...)
+		{
+			active = true;
+		}
+	}
+	return active;
+}
+
 static bool try_update_bullet(SBullet& bullet, Fvector const& gravity, float const air_resistance, float const time)
 {
 	Fvector const new_position = trajectory_position(bullet.start_position, bullet.start_velocity, gravity,
@@ -962,7 +1046,7 @@ static bool try_update_bullet(SBullet& bullet, Fvector const& gravity, float con
 
 	// demonized: bullet on update callback
 	::luabind::functor<void> funct;
-	if (ai().script_engine().functor("_G.CBulletOnUpdate", funct)) {
+	if (goyu_bullet_update_hook_active() && ai().script_engine().functor("_G.CBulletOnUpdate", funct)) {
 		::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 		populateBulletTable(
 			table,
@@ -1238,6 +1322,7 @@ void __stdcall CBulletManager::net_Relcase(CObject* object)
 
 void CBulletManager::CommitEvents() // @ the start of frame
 {
+	BloodNativeProfile::Scope bloodCommit(BloodNativeProfile::Stage::BulletCommit);
 	PROF_EVENT("CBulletManager::CommitEvents", PROF_CAT(Physics));
 	if (m_Events.size() > 1000)
 		Msg("! too many bullets during single frame: %d", m_Events.size());
@@ -1252,10 +1337,14 @@ void CBulletManager::CommitEvents() // @ the start of frame
 		{
 		case EVENT_HIT:
 			{
+				// triggerhitch: main-thread time of one bullet impact on a body (its Lua callback, mark and hit packet)
+				painter_hit_main::Hit hit_main("bullet", E.dynamic && E.R.O ? u32(E.R.O->ID()) : 0u, E.dynamic && E.R.O);
 				// demonized: bullet on impact callback
 				{
 					xrCriticalSectionGuard guard(&m_Lock);
 					::luabind::functor<void> funct;
+					BloodNativeProfile::Scope bloodCallback(BloodNativeProfile::Stage::BulletImpactCallback);
+					painter_hit_main::PartScope hit_main_script(painter_hit_main::Script);
 					if (ai().script_engine().functor("_G.CBulletOnImpact", funct)) {
 						::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 						populateBulletTable(

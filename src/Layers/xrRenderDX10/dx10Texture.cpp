@@ -14,6 +14,10 @@
 #include <cstring>
 #include <immintrin.h>
 #include <memory>
+#ifdef USE_DX11
+#include "../xrRender/PainterBloodTextureSource.h"
+#include "../xrRender/PainterLeafCompanion.h"
+#endif
 
 // #include "std_classes.h"
 // #include "xr_avi.h"
@@ -987,6 +991,10 @@ _DDS:
 				Msg("! Texture load HRESULT: 0x%08X; GetDeviceRemovedReason: 0x%08X", (u32)textureLoadResult, (u32)deviceRemovedReason);
 			}
 			R_CHK2(textureLoadResult, fn);
+#ifdef USE_DX11
+            PainterLeafContent::attach(pTexture2D,S->pointer(),S->length());
+            PainterBloodTextureSource::remember(pTexture2D, fn, S->pointer(), S->length(), IMG, LoadInfo);
+#endif
 			FS.r_close(S);
 			mip_cnt = IMG.MipLevels;
 			// OK

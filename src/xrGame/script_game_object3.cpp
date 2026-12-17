@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include <chrono>
 #include "script_game_object.h"
 #include "script_game_object_impl.h"
 #include "ai_space.h"
@@ -35,6 +36,7 @@
 #include "smart_cover_loophole.h"
 #include "movement_manager_space.h"
 #include "detail_path_manager_space.h"
+#include "detail_path_manager.h"
 #include "level_debug.h"
 #include "ai/monsters/BaseMonster/base_monster.h"
 #include "ai/monsters/control_path_builder_base.h"
@@ -2653,6 +2655,9 @@ bool CScriptGameObject::WeaponInGrenadeMode()
 	return wpn->m_bGrenadeMode;
 }
 
+// Zero clock reads unless explicitly enabled in the console. Logs the Lua
+// boundary's name lookup/visibility query and recursive hide separately.
+int painter_bone_visibility_timing = 0;
 float CScriptGameObject::GetLaunchSpeed()
 {
     CRocketLauncher* wpn = smart_cast<CRocketLauncher*>(&object());
@@ -2661,6 +2666,8 @@ float CScriptGameObject::GetLaunchSpeed()
 
 void CScriptGameObject::SetBoneVisible(LPCSTR bone_name, bool bVisibility, bool bRecursive, bool bHud)
 {
+    const bool timing = painter_bone_visibility_timing != 0;
+    const auto started = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 	IKinematics* k = nullptr;
 
 	CHudItem* itm = smart_cast<CHudItem*>(&object());
@@ -2680,8 +2687,18 @@ void CScriptGameObject::SetBoneVisible(LPCSTR bone_name, bool bVisibility, bool 
 	if (bone_id == BI_NONE)
 		return;
 
-	if (bVisibility != k->LL_GetBoneVisible(bone_id))
+	const bool changed = bVisibility != (k->LL_GetBoneVisible(bone_id) != FALSE);
+    const auto resolved = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+	if (changed)
 		k->LL_SetBoneVisible(bone_id, bVisibility, bRecursive);
+    if (timing) {
+        const auto finished = std::chrono::steady_clock::now();
+        const auto lookup_us = std::chrono::duration_cast<std::chrono::microseconds>(resolved-started).count();
+        const auto hide_us = std::chrono::duration_cast<std::chrono::microseconds>(finished-resolved).count();
+        Msg("[painter-bone-vis] bone=%s id=%u recursive=%d changed=%d lookup_us=%lld hide_us=%lld",
+            bone_name ? bone_name : "<null>", unsigned(bone_id), int(bRecursive), int(changed),
+            static_cast<long long>(lookup_us), static_cast<long long>(hide_us));
+    }
 
 	return;
 }

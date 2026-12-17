@@ -321,7 +321,7 @@
     <ClCompile>
       <AdditionalIncludeDirectories>$(xrSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>$(XrProfilerDefines);WIN32;NDEBUG;_WINDOWS;dSINGLE;_USRDLL;XRPHYSICS_EXPORTS;MSVC;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <EnableEnhancedInstructionSet>AdvancedVectorExtensions</EnableEnhancedInstructionSet>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <BrowseInformation>
       </BrowseInformation>
@@ -375,6 +375,7 @@
     <ClCompile Include="PHActorCharacter.cpp" />
     <ClCompile Include="PHAICharacter.cpp" />
     <ClCompile Include="PHCapture.cpp" />
+    <ClCompile Include="PHTether.cpp" />
     <ClCompile Include="PHCaptureInit.cpp" />
     <ClCompile Include="PHCharacter.cpp" />
     <ClCompile Include="PHCollideValidator.cpp" />
@@ -455,6 +456,8 @@
     <ClInclude Include="icollisiondamagereceiver.h" />
     <ClInclude Include="IElevatorState.h" />
     <ClInclude Include="IPHCapture.h" />
+    <ClInclude Include="IPHTether.h" />
+    <ClInclude Include="PHTether.h" />
     <ClInclude Include="IPHStaticGeomShell.h" />
     <ClInclude Include="IPHWorld.h" />
     <ClInclude Include="IPhysicsShellHolder.h" />

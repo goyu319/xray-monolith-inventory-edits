@@ -273,6 +273,7 @@ script_attachment::script_attachment(LPCSTR name, LPCSTR model_name)
 	m_script_ui_offset[3].set(0, 0, 0);
 	m_script_ui_scale.set(1, 1);
 	m_script_ui_bone = 0;
+	m_script_ui_depth = false;
 	m_script_light = nullptr;
 	m_script_light_bone = 0;
 	m_parent_bone = 0;

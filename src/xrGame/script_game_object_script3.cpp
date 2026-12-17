@@ -34,6 +34,7 @@
 #include "artefact.h"
 #include "sight_manager_space.h"
 #include "script_attachment_manager.h"
+#include "painter_arm_pose.h"
 #include "WeaponBinoculars.h"
 
 using namespace luabind;
@@ -317,6 +318,16 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 		.def("inventory_for_each", &CScriptGameObject::ForEachInventoryItems)
 		.def("drop_item", &CScriptGameObject::DropItem)
 		.def("drop_item_and_teleport", &CScriptGameObject::DropItemAndTeleport)
+        .def("sqa_rig_transfer", &CScriptGameObject::SqaRigTransfer)
+        .def("sqa_equip_from_container", &CScriptGameObject::SqaEquipFromContainer)
+        .def("sqa_equip_from_stash", &CScriptGameObject::SqaEquipFromContainer)
+        .def("sqa_storage_transfer", &CScriptGameObject::SqaStorageTransfer)
+        .def("sqa_rig_transfer_pending", &CScriptGameObject::SqaRigTransferPending)
+        .def("sqa_rig_transfer_rig_pending", &CScriptGameObject::SqaRigTransferRigPending)
+        .def("sqa_rig_transfer_count", &CScriptGameObject::SqaRigTransferCount)
+        .def("sqa_rig_transfer_at", &CScriptGameObject::SqaRigTransferAt)
+        .def("sqa_rig_transfer_finished", &CScriptGameObject::SqaRigTransferFinished)
+        .def("sqa_rig_transfer_forget", &CScriptGameObject::SqaRigTransferForget)
 		.def("transfer_item", SAFE_WRAP(&CScriptGameObject::TransferItem))
 		.def("take_item", SAFE_WRAP(&CScriptGameObject::TakeItem))
 		.def("transfer_money", SAFE_WRAP(&CScriptGameObject::TransferMoney))
@@ -325,9 +336,12 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 
 		// Tronex
 		.def("iterate_inventory", &CScriptGameObject::IterateInventory)
+		.def("iterate_inventory_direct", &CScriptGameObject::IterateInventoryDirect)
 		.def("iterate_ruck", &CScriptGameObject::IterateRuck)
 		.def("iterate_belt", &CScriptGameObject::IterateBelt)
 		.def("iterate_inventory_box", &CScriptGameObject::IterateInventoryBox)
+		.def("iterate_container", &CScriptGameObject::IterateContainer) // AMP
+		.def("is_container", &CScriptGameObject::IsContainer) // AMP
 		.def("make_item_active", SAFE_WRAP(&CScriptGameObject::MakeItemActive))
 		.def("move_to_ruck", &CScriptGameObject::MoveItemToRuck)
 		.def("move_to_slot", &CScriptGameObject::MoveItemToSlot)
@@ -450,6 +464,11 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
 #endif
 		.def("get_hanging_lamp", &CScriptGameObject::get_hanging_lamp)
 		.def("get_physics_shell", &CScriptGameObject::get_physics_shell)
+        .def("painter_arm_pose_sample", &painter_arm_pose_sample)
+        .def("painter_arm_pose_seal", &painter_arm_pose_seal)
+        .def("painter_arm_pose_bind", &painter_arm_pose_bind)
+        .def("painter_arm_pose_cancel", &painter_arm_pose_cancel)
+        .def("painter_arm_pose_status", &painter_arm_pose_status)
 		.def("get_holder_class", &CScriptGameObject::get_custom_holder)
 		.def("get_current_holder", &CScriptGameObject::get_current_holder)
 		//usable object

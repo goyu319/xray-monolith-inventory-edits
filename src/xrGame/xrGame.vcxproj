@@ -397,7 +397,7 @@
     <ClCompile>
       <AdditionalIncludeDirectories>.\;$(SolutionDir);$(SolutionDir)xrCore;$(SolutionDir)xrServerEntities;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(xrSdkDir)include;$(XRAY_16X_LIBS)OpenAutomate\inc;$(SolutionDir)3rd party\CxImage;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\implot\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>$(XrProfilerDefines);WIN32;NDEBUG;_WINDOWS;_USRDLL;XRGAME_EXPORTS;dSINGLE;MSVC;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <EnableEnhancedInstructionSet>AdvancedVectorExtensions</EnableEnhancedInstructionSet>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>stdafx.h</PrecompiledHeaderFile>
       <BrowseInformation>
@@ -439,6 +439,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="gunfire_tails.h" />
     <ClInclude Include="..\3rd party\fastdelegate\fastdelegate.h" />
     <ClInclude Include="..\3rd party\fast_dynamic_cast\fast_dynamic_cast.hpp" />
     <ClInclude Include="..\xrCore\ChooseTypes.H" />
@@ -1078,6 +1079,7 @@
     <ClInclude Include="car_memory.h" />
     <ClInclude Include="cdkey_ban_list.h" />
     <ClInclude Include="CharacterPhysicsSupport.h" />
+    <ClInclude Include="active_ragdoll_controller.h" />
     <ClInclude Include="character_community.h" />
     <ClInclude Include="character_hit_animations.h" />
     <ClInclude Include="character_hit_animations_params.h" />
@@ -1351,6 +1353,7 @@
     <ClInclude Include="interactive_motion.h" />
     <ClInclude Include="Inventory.h" />
     <ClInclude Include="InventoryBox.h" />
+    <ClInclude Include="InventoryContainer.h" />
     <ClInclude Include="InventoryOwner.h" />
     <ClInclude Include="inventory_item.h" />
     <ClInclude Include="inventory_item_impl.h" />
@@ -1857,7 +1860,6 @@
     <ClInclude Include="steering_behaviour_manager.h" />
     <ClInclude Include="steering_behaviour_separation.h" />
     <ClInclude Include="step_manager.h" />
-    <ClInclude Include="gunfire_tails.h" />
     <ClInclude Include="step_manager_defs.h" />
     <ClInclude Include="string_table.h" />
     <ClInclude Include="string_table_defs.h" />
@@ -2121,6 +2123,8 @@
     <ClInclude Include="ui\UIWindowScriptOwnership.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="steam_audio_console.cpp" />
+    <ClCompile Include="gunfire_tails.cpp" />
     <ClCompile Include="..\xrServerEntities\alife_human_brain.cpp" />
     <ClCompile Include="..\xrServerEntities\alife_monster_brain.cpp" />
     <ClCompile Include="..\xrServerEntities\alife_space.cpp" />
@@ -3351,7 +3355,25 @@
     <ClCompile Include="CarWheels.cpp" />
     <ClCompile Include="car_memory.cpp" />
     <ClCompile Include="cdkey_ban_list.cpp" />
-    <ClCompile Include="CharacterPhysicsSupport.cpp" />
+    <ClCompile Include="CharacterPhysicsSupport.cpp">
+      <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="painter_balance_test.cpp" />
+    <ClCompile Include="painter_policy_runtime.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="painter_voxel\LiveDamageWorker.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="painter_voxel\LowPolyMeshopt.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="active_ragdoll_controller.cpp" />
     <ClCompile Include="character_community.cpp" />
     <ClCompile Include="character_hit_animations.cpp" />
     <ClCompile Include="character_rank.cpp" />
@@ -3488,7 +3510,11 @@
     </ClCompile>
     <ClCompile Include="event_conditions_collection.cpp" />
     <ClCompile Include="ExoOutfit.cpp" />
-    <ClCompile Include="Explosive.cpp" />
+    <ClCompile Include="Explosive.cpp">
+      <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="ExplosiveItem.cpp" />
     <ClCompile Include="ExplosiveRocket.cpp" />
     <ClCompile Include="ExplosiveScript.cpp">
@@ -3520,8 +3546,10 @@
     </ClCompile>
     <ClCompile Include="GalantineArtifact.cpp" />
     <ClCompile Include="GameObject.cpp">
-      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+          <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="GamePersistent.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
@@ -3636,7 +3664,11 @@
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
     </ClCompile>
-    <ClCompile Include="Hit.cpp" />
+    <ClCompile Include="Hit.cpp">
+      <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="HitMarker.cpp" />
     <ClCompile Include="hits_store.cpp" />
     <ClCompile Include="hit_immunity.cpp" />
@@ -3713,6 +3745,10 @@
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
     </ClCompile>
+    <ClCompile Include="InventoryContainer.cpp">
+      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+    </ClCompile>
     <ClCompile Include="InventoryOwner.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
@@ -3775,12 +3811,22 @@
     <ClCompile Include="killer_victim_velocity_angle.cpp" />
     <ClCompile Include="kills_store.cpp" />
     <ClCompile Include="Level.cpp">
-      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+          <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="LevelDebugScript.cpp" />
-    <ClCompile Include="Level_Bullet_Manager.cpp" />
-    <ClCompile Include="Level_bullet_manager_firetrace.cpp" />
+    <ClCompile Include="Level_Bullet_Manager.cpp">
+      <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="Level_bullet_manager_firetrace.cpp">
+      <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="level_changer.cpp" />
     <ClCompile Include="level_debug.cpp" />
     <ClCompile Include="Level_GameSpy_Funcs.cpp" />
@@ -3795,8 +3841,10 @@
     <ClCompile Include="Level_load.cpp" />
     <ClCompile Include="level_map_locations.cpp" />
     <ClCompile Include="Level_network.cpp">
-      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+          <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Level_network_compressed_updates.cpp" />
     <ClCompile Include="Level_network_Demo.cpp" />
@@ -3809,8 +3857,10 @@
     </ClCompile>
     <ClCompile Include="Level_network_start_client.cpp" />
     <ClCompile Include="level_script.cpp">
-      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+          <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Level_secure_messaging.cpp" />
     <ClCompile Include="Level_SLS_Default.cpp" />
@@ -3964,7 +4014,11 @@
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
     </ClCompile>
-    <ClCompile Include="PhysicsSkeletonObject.cpp" />
+    <ClCompile Include="PhysicsSkeletonObject.cpp">
+      <PreprocessorDefinitions>PAINTER_LOCAL_CPP_UNWIND=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="physics_element_scripted.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
@@ -4535,8 +4589,6 @@
     </ClCompile>
     <ClCompile Include="steering_behaviour.cpp" />
     <ClCompile Include="step_manager.cpp" />
-    <ClCompile Include="gunfire_tails.cpp" />
-    <ClCompile Include="steam_audio_console.cpp" />
     <ClCompile Include="string_table.cpp" />
     <ClCompile Include="team_base_zone.cpp" />
     <ClCompile Include="team_hierarchy_holder.cpp" />
@@ -5101,6 +5153,9 @@
     <ProjectReference Include="$(SolutionDir)xrCore\xrCore.vcxproj">
       <Project>{a0f7d1fb-59a7-4717-a7e4-96f37e91998e}</Project>
     </ProjectReference>
+  </ItemGroup>
+  <!-- PRIVATE P proposal: additive items only; owner entries remain byte-identical. -->
+  <ItemGroup>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

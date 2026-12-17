@@ -526,6 +526,7 @@ void IGame_Persistent::UpdateParticles()
 		pInstance->Play(false);
 	}
 
+    xrCriticalSectionGuard ps_guard(ps_active_lock);
     ps_active.insert(
         ps_active.end(),
         std::make_move_iterator(ps_active_deffer.begin()),
@@ -546,6 +547,7 @@ void IGame_Persistent::destroy_particles(bool all_particles)
 #ifndef _EDITOR
 	ps_needtoplay.clear();
 
+	xrCriticalSectionGuard ps_guard(ps_active_lock);
 	// delete active particles
 	if (all_particles)
 	{

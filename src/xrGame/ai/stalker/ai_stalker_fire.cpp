@@ -7,6 +7,8 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "pch_script.h"
+#include "../../../Layers/xrRender/BloodNativeProfile.h"
+#include "../../../Layers/xrRender/PainterHitMain.h" // triggerhitch
 #include "ai_stalker.h"
 #include "ai_stalker_impl.h"
 #include "../../script_entity_action.h"
@@ -280,8 +282,11 @@ void CAI_Stalker::Hit(SHit* pHDS)
 	if (Bodycam::NpcProbeEnabled())
 		Bodycam::NpcProbeHit(*this, *pHDS);
 
+	BloodNativeProfile::Scope bloodHit(BloodNativeProfile::Stage::StalkerHit);
 	//хит может меняться в зависимости от ранга (новички получают больше хита, чем ветераны)
 	SHit HDS = *pHDS;
+	HDS.painter_armor_penetration=-1; // fresh recipient: do not inherit another NPC armor decision
+	HDS.painter_alive_before=g_Alive()?1:0; // R62: this hit's own death transition, stamped before any before-hit Lua (GBO) runs
 	HDS.add_wound = true;
 
 	//AVO: get bone names from IDs
@@ -446,6 +451,8 @@ void CAI_Stalker::Hit(SHit* pHDS)
 		::luabind::functor<bool>	funct;
 		if (ai().script_engine().functor("_G.CAI_Stalker__BeforeHitCallback", funct))
 		{
+			BloodNativeProfile::Scope bloodCallback(BloodNativeProfile::Stage::ScriptHitCallback);
+			painter_hit_main::PartScope hit_main_script(painter_hit_main::Script);
 			if (!funct(this->lua_game_object(), &tLuaHit, HDS.boneID))
 				return;
 		}
@@ -1181,6 +1188,7 @@ void CAI_Stalker::throw_target(const Fvector& position, u32 const vertex_id, COb
 	compute_throw_miss(vertex_id);
 }
 
+
 // delete this function!!!!
 bool CAI_Stalker::throw_check_error(
 	float low,
@@ -1286,6 +1294,7 @@ void CAI_Stalker::update_throw_params()
 #endif // DEBUG
 		return;
 	}
+
 
 	float time = ThrowMinVelTime(m_throw_velocity, physics_world()->Gravity());
 	TransferenceToThrowVel(m_throw_velocity, time, physics_world()->Gravity());
@@ -1500,3 +1509,5 @@ bool CAI_Stalker::too_far_to_kill_enemy(const Fvector& position)
 	}
 #endif
 }
+
+

@@ -4,10 +4,14 @@
 #include "../xrCDB/frustum.h"
 #include "../xrCDB/ISpatial.h"
 #include "vis_common.h"
+#include <memory>
+namespace painter_burn {struct Delta;struct SourceFaces;}
+
 //#include "IRenderDetailModel.h"
 
 #include "../Include/xrAPI/xrAPI.h"
 #include "../Include/xrRender/FactoryPtr.h"
+#include "../Include/xrRender/BloodThermalStamp.h"
 class IUIShader;
 typedef FactoryPtr<IUIShader> wm_shader;
 //#include "../Include/xrRender/WallMarkArray.h"
@@ -335,6 +339,24 @@ public:
 	CFrustum ViewBase;
 public:
 	// feature level
+    virtual bool PainterBurnPublish(std::shared_ptr<const painter_burn::Delta>){return false;}
+    virtual void PainterBurnClock(u32){}
+    virtual u32 PainterBurnEpoch() const{return 0;}
+    // Painter fire: a fire bottle broke here - the renderer plays its baked burst and burning pool. False = not drawn.
+    virtual bool PainterFireBottle(const Fvector& position, float seconds, u32 seed){return false;}
+    virtual bool PainterFireBottleThrown(const Fvector& position, float seconds, u32 seed, const Fvector& flew){return false;}
+    // Painter fire: burning fuel lands here; the fire spreads from it over what can burn. False = nothing started.
+    virtual bool PainterFireIgnite(const Fvector& position, float radius, float seconds){return false;}
+    // Painter fire: this body burns for at least `seconds` from now and carries the body fire. False = not drawn.
+    virtual bool PainterFireBody(u16 id, float seconds){return false;}
+    // Painter fire: how hot the spreading fire is at a place, 0 no fire .. 1 a big one.
+    virtual float PainterFireHeat(const Fvector& position){return 0.f;}
+    // firesoundspots: the fires being lit now (one per fire: place, size), at most `max`; their number
+    virtual u32 PainterFireSpots(Fvector* positions, float* sizes, u32 max){return 0;}
+    // Painter fire: a small flame is held to the ground here (a match, a lighter). False = fire is switched off.
+    virtual bool PainterFireLight(const Fvector& position){return false;}
+    // Painter fire: the nearest place where the spreading fire burns, within `radius`. False = none.
+    virtual bool PainterFireNear(const Fvector& position, float radius, Fvector& nearest){return false;}
 	virtual GenerationLevel get_generation() = 0;
 
 	virtual bool is_sun_static() = 0;
@@ -389,6 +411,11 @@ public:
 
 	// demonized: add user defined rotation to wallmark
 	virtual void add_StaticWallmark(IWallMarkArray* pArray, const Fvector& P, float s, CDB::TRI* T, Fvector* V, float ttl, bool ignore_opt, float rotation) = 0;
+    // Optional thermal value transport; legacy renderers preserve their normal draw.
+    virtual void add_BloodWallmark(IWallMarkArray* array,const Fvector& P,float size,CDB::TRI* tri,Fvector* verts,
+        float ttl,bool ignore_opt,float rotation,const BloodThermalStamp& stamp) {
+        add_StaticWallmark(array,P,size,tri,verts,ttl,ignore_opt,rotation);
+    }
 	virtual void clear_static_wallmarks() = 0;
 	//virtual void add_SkeletonWallmark (intrusive_ptr<CSkeletonWallmark> wm) = 0;
 	//virtual void add_SkeletonWallmark (const Fmatrix* xf, CKinematics* obj, ref_shader& sh, const Fvector& start, const Fvector& dir, float size)=0;
@@ -396,6 +423,10 @@ public:
 	virtual void add_SkeletonWallmark(const Fmatrix* xf, IKinematics* obj, IWallMarkArray* pArray, const Fvector& start,
 	                                  const Fvector& dir, float size, float ttl = 0.f, bool ignore_opt = false) = 0;
 
+    virtual void add_BloodSkeletonWallmark(const Fmatrix* xf,IKinematics* obj,IWallMarkArray* array,const Fvector& start,
+        const Fvector& dir,float size,float ttl,bool ignore_opt,const BloodThermalStamp& stamp){
+        add_SkeletonWallmark(xf,obj,array,start,dir,size,ttl,ignore_opt);
+    }
     virtual void remove_SkeletonWallmarksFromObject(IKinematics* obj) = 0;
     virtual void update_Wallmarks() = 0;
 
@@ -498,6 +529,8 @@ public:
 	// The instance is a weapon with its magnifier flipped aside, up_visual its model with the magnifier up
 	// (V0.4 scope glass by geometry, scope_glass_eyepiece.cpp); appended to keep the existing slots.
 	virtual void scope_glass_flipped(IRenderVisual* instance, LPCSTR up_visual) {}
+    virtual bool PainterFireBottleContact(const Fvector& position,float seconds,u32 seed,const Fvector& flew,const Fvector& hit){return PainterFireBottleThrown(position,seconds,seed,flew);}
+    virtual void OnPlayableLevel() {}
 };
 
 //extern ENGINE_API IRender_interface* Render;

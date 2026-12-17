@@ -51,6 +51,7 @@ public:
 	virtual void ResourcesDeferredUpload();
 	virtual void ResourcesDeferredUnload();
 	virtual void ResourcesGetMemoryUsage(u32& m_base, u32& c_base, u32& m_lmaps, u32& c_lmaps);
+	virtual void ResourcesGetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count);
 	virtual void ResourcesDestroyNecessaryTextures();
 	virtual void ResourcesStoreNecessaryTextures();
 	virtual void ResourcesDumpMemoryUsage();

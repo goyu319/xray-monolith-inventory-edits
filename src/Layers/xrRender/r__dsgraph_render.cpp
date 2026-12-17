@@ -1257,6 +1257,7 @@ void CDSGraphManager::r_dsgraph_render_fg_mask(bool reticles)
 }
 #endif
 
+
 void CDSGraphManager::r_dsgraph_render_sorted_hud()
 {
 	PROF_EVENT("r_dsgraph_render_sorted_hud", PROF_CAT(Rendering));

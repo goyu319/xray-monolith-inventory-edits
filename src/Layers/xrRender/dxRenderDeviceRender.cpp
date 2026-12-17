@@ -1,4 +1,9 @@
 #include "stdafx.h"
+#include "BloodNativeProfile.h"
+#ifdef USE_DX11
+#include "BloodGpuParticles.h"
+#include "PainterFire.h"
+#endif
 #include "dxRenderDeviceRender.h"
 
 #include "ResourceManager.h"
@@ -135,6 +140,10 @@ void dxRenderDeviceRender::updateGamma()
 
 void dxRenderDeviceRender::OnDeviceDestroy(BOOL bKeepTextures)
 {
+#ifdef USE_DX11
+	BloodGpuParticles::Reset();
+	PainterFire::Clear();
+#endif
 	m_WireShader.destroy();
 	m_SelectionShader.destroy();
 
@@ -161,6 +170,9 @@ void dxRenderDeviceRender::DestroyHW()
 
 void dxRenderDeviceRender::Reset(HWND hWnd, u32& dwWidth, u32& dwHeight, float& fWidth_2, float& fHeight_2)
 {
+#ifdef USE_DX11
+	BloodGpuParticles::Reset();
+#endif
 #ifdef DEBUG
     _SHOW_REF("*ref -CRenderDevice::ResetTotal: DeviceREF:",HW.pDevice);
 #endif // DEBUG
@@ -415,6 +427,14 @@ void dxRenderDeviceRender::ResourcesGetMemoryUsage(u32& m_base, u32& c_base, u32
 		Resources->_GetMemoryUsage(m_base, c_base, m_lmaps, c_lmaps);
 }
 
+void dxRenderDeviceRender::ResourcesGetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count)
+{
+    loaded = staging = 0; loaded_count = staging_count = 0;
+    xrCriticalSectionGuard g(resources_lock);
+	if (Resources)
+		Resources->_GetTextureBytes(loaded, staging, loaded_count, staging_count);
+}
+
 void dxRenderDeviceRender::ResourcesStoreNecessaryTextures()
 {
 	dxRenderDeviceRender::Instance().Resources->StoreNecessaryTextures();
@@ -602,6 +622,7 @@ void dxRenderDeviceRender::End()
 	}
 	// true PiP presents every frame, legacy suppresses on the hidden SVP frame
 	if (Device.true_pip_on || (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady)) {
+		BloodNativeProfile::Scope bloodPresent(BloodNativeProfile::Stage::PresentWait, Device.dwFrame);
 		extern float svp_stats_present_ms;
 		CTimer present_timer;
 		present_timer.Start();

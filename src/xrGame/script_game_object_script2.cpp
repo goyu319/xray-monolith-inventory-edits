@@ -30,6 +30,11 @@
 #include "relation_registry.h"
 #include "danger_object.h"
 #include "smart_cover_object.h"
+#include "ai/stalker/ai_stalker.h"
+#include "Actor.h"
+#include "Weapon.h"
+#include "PainterKillcamAim.h"
+#include "../xrEngine/CameraBase.h"
 #include "detail_path_manager_space.h"
 #include "patrol_path_manager_space.h"
 
@@ -41,6 +46,43 @@ extern CScriptActionPlanner* script_action_planner(CScriptGameObject* obj);
 static u16 script_object_id(const CScriptGameObject* obj)
 {
 	return obj ? obj->ID() : u16(-1);
+}
+
+// Read the underlying actor camera, before cinematic effectors or HUD picks.
+// Invalid/non-actor callers return an unmistakable non-angle sentinel; Lua
+// validates this before steering. No camera state or recoil is modified.
+static Fvector get_actor_camera_angles(CScriptGameObject* self)
+{
+	Fvector result;
+	result.set(flt_max, flt_max, flt_max);
+	CActor* actor = self ? smart_cast<CActor*>(&self->object()) : nullptr;
+	if (!actor)
+		return result;
+	CCameraBase* camera = actor->cam_Active();
+	if (camera)
+		result.set(camera->yaw, camera->pitch, camera->roll);
+	return result;
+}
+
+static Fvector get_actor_aim_origin(CScriptGameObject* self, CScriptGameObject* item)
+{
+    Fvector result; result.set(flt_max,flt_max,flt_max);
+    CActor* actor=self ? smart_cast<CActor*>(&self->object()) : nullptr;
+    CWeapon* weapon=item ? smart_cast<CWeapon*>(&item->object()) : nullptr;
+    Fvector point;
+    if (actor && weapon && painter_killcam_aim::origin(*actor,*weapon,point)) result=point;
+    return result;
+}
+static bool renew_actor_aim(CScriptGameObject* self, CScriptGameObject* item, CScriptGameObject* victim)
+{
+    CActor* actor=self ? smart_cast<CActor*>(&self->object()) : nullptr;
+    CWeapon* weapon=item ? smart_cast<CWeapon*>(&item->object()) : nullptr;
+    return actor && weapon && victim && painter_killcam_aim::renew(*actor,*weapon,victim->object());
+}
+static void clear_actor_aim(CScriptGameObject* self)
+{
+    CActor* actor=self ? smart_cast<CActor*>(&self->object()) : nullptr;
+    if (actor) painter_killcam_aim::clear(*actor);
 }
 
 class_<CScriptGameObject> script_register_game_object1(class_<CScriptGameObject> &&instance)
@@ -366,6 +408,10 @@ class_<CScriptGameObject> script_register_game_object1(class_<CScriptGameObject>
 		.def("head_orientation", SAFE_WRAP(&CScriptGameObject::head_orientation))
 
 		.def("set_actor_position", &CScriptGameObject::SetActorPosition)
+		.def("get_actor_camera_angles", &get_actor_camera_angles)
+		.def("get_actor_aim_origin", &get_actor_aim_origin)
+		.def("renew_actor_aim", &renew_actor_aim)
+		.def("clear_actor_aim", &clear_actor_aim)
 		.def("set_actor_direction", (void (CScriptGameObject::*)(float)) &CScriptGameObject::SetActorDirection)
 		.def("set_actor_direction", (void (CScriptGameObject::*)(float, float))& CScriptGameObject::SetActorDirection)
 		.def("set_actor_direction", (void (CScriptGameObject::*)(float, float, float))& CScriptGameObject::SetActorDirection)

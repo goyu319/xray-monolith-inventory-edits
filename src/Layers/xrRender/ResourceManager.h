@@ -104,6 +104,9 @@ private:
 	xrCriticalSection compileGuard;
 
 public:
+#ifdef USE_DX11
+    xrCriticalSection& PainterBloodCreationGuard(){return creationGuard;}
+#endif
 	CTextureDescrMngr m_textures_description;
 	xr_vector<std::pair<shared_str, R_constant_setup*>> v_constant_setup;
 	lua_State* LSVM;
@@ -117,6 +120,7 @@ public:
 	IBlender* _GetBlender(LPCSTR Name);
 	IBlender* _FindBlender(LPCSTR Name);
 	void _GetMemoryUsage(u32& m_base, u32& c_base, u32& m_lmaps, u32& c_lmaps);
+	void _GetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count); // GOYU memdiag
 	void _DumpMemoryUsage();
 	//.	BOOL							_GetDetailTexture	(LPCSTR Name, LPCSTR& T, R_constant_setup* &M);
 
@@ -259,6 +263,7 @@ public:
 	void UnloadAllTexturesOnLevelUnload();
 	void Evict();
     void EvictStalledTextures();
+    void EvictIdleStaging(); // GOYU 2026-12-12
     // Render-thread texture wait telemetry; ResidencyFrame() runs once per frame.
     void NoteTextureWait(const CTexture* T, u64 us);
     void NoteTextureDeferred();

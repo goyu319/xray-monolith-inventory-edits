@@ -1,5 +1,6 @@
 #include "pch_script.h"
 #include "../xrCore/perf_slow_event.h"
+#include "../Layers/xrRender/BloodNativeProfile.h"
 #include "xrEngine/FDemoRecord.h"
 #include "xrEngine/FDemoPlay.h"
 #include "xrEngine/Environment.h"
@@ -72,6 +73,13 @@
 #include "debug_text_tree.h"
 #endif
 #include "hud_model_prefetch.h"
+#include "painter_stream/NativeStream.h"
+#include "painter_stream/PrefetchWait.h"
+#include "../xrEngine/PainterLifetimeCookie.h"
+#include "PainterBurnHost.h"
+#include <atomic>
+#include <process.h>
+extern BOOL mt_Scheduler;
 extern ENGINE_API bool g_dedicated_server;
 extern ENGINE_API BOOL	g_bootComplete;
 extern CUISequencer* g_tutorial;
@@ -82,6 +90,9 @@ u32 lvInterpSteps = 0;
 
 #ifdef SPAWN_ANTIFREEZE
 BOOL spawn_antifreeze = TRUE;
+// GOYU: Painter (BloodEngine) native spawn stream - holds ordinary spawn/event packets across frames. 0 = stock
+// spawn processing (read when a level is created, i.e. on the next load).
+BOOL painter_spawn_stream = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
 static HANDLE prefetch_thread_signal;
 // set by the prefetch thread when it has left, so the level can wait for it before freeing what it uses
@@ -117,7 +128,7 @@ struct spawn_and_prefetch_events
     spawn_events_data_map* spawn_events_data = nullptr;
     prefetch_event_queue* prefetch_events = nullptr;
     models_set* prefetched_models = nullptr;
-    bool* closeSignal = nullptr;
+    std::atomic<bool>* closeSignal = nullptr;
     xrSRWLock* prefetch_lock = nullptr;
 };
 
@@ -244,8 +255,15 @@ CLevel::CLevel() :
 #endif
 {
     PROF_EVENT("CLevel::CLevel", PROF_CAT(Scene));
+    static std::atomic<std::uint64_t> next_world{0};
+    m_painter_world_cookie=painter_lifetime::allocate(next_world);
+    R_ASSERT2(m_painter_world_cookie,"Native world cookie exhausted");
+    m_painter_spawn_stream=painter_spawn_stream?xr_new<painter_stream::NativeStream>(*this):nullptr;
+    Msg("[GOYU] painter_spawn_stream=%d", int(painter_spawn_stream));
     g_bDebugEvents = Core.ParamsData.test(ECoreParams::debug_ge);
     game_events = xr_new<NET_Queue_Event>();
+    game_events->painter_capture_context=m_painter_spawn_stream;
+    game_events->painter_capture=m_painter_spawn_stream?&painter_stream::NativeStream::Capture:nullptr;
 
     eChangeRP = Engine.Event.Handler_Attach("LEVEL:ChangeRP", this);
     eDemoPlay = Engine.Event.Handler_Attach("LEVEL:PlayDEMO", this);
@@ -288,7 +306,15 @@ CLevel::CLevel() :
     if (!prefetch_thread_done)
         prefetch_thread_done = CreateEvent(nullptr, TRUE, FALSE, nullptr);
     ResetEvent(prefetch_thread_done);
-    thread_spawn(ProcessPrefetchEvents, "Pre-Spawn Prefetcher Thread", 0, events);
+    // Preserve native thread initialization, but retain a genuine join handle.
+    Debug._initialize(false);
+    auto entry=[](void* context)->unsigned {
+        thread_name("Pre-Spawn Prefetcher Thread");_initialize_cpu_thread();
+        PROF_THREAD("Pre-Spawn Prefetcher Thread");
+        ProcessPrefetchEvents(context);return 0;
+    };
+    m_painter_prefetch_thread=reinterpret_cast<void*>(_beginthreadex(nullptr,0,entry,events,0,nullptr));
+    R_ASSERT2(m_painter_prefetch_thread,"Cannot start native spawn prefetch worker");
     Msg("CLevel::CLevel() Spawn Antifreeze initialized");
 #endif
 
@@ -298,9 +324,41 @@ CLevel::CLevel() :
 
 extern CAI_Space* g_ai_space;
 
+// GOYU memdiag (2026-12-08): one line of where the process memory sits, at level destroy and every 30 s in game.
+// A save loaded mid-game nearly doubled the private bytes (15 GB -> 30-36 GB, paging, 3 fps, scheduler crashes).
+u64 GoyuPainterResidentAssetBytes(u32* count); // PainterVoxelLive_impl.h
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
+void GoyuMemDiag(const char* tag)
+{
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc));
+    u64 tex = 0, staging = 0;
+    u32 tex_count = 0, staging_count = 0;
+    if (Device.m_pRender)
+        Device.m_pRender->ResourcesGetTextureBytes(tex, staging, tex_count, staging_count);
+    int lua_kb = -1;
+    if (ai().script_engine().lua())
+        lua_kb = lua_gc(ai().script_engine().lua(), LUA_GCCOUNT, 0);
+    const u32 client_objects = g_pGameLevel ? Level().Objects.o_count() : 0;
+    const u32 alife_objects = ai().get_alife() ? u32(ai().alife().objects().objects().size()) : 0;
+    u32 painter_count = 0;
+    const u64 painter = GoyuPainterResidentAssetBytes(&painter_count);
+    const u64 mb = 1024ull * 1024ull;
+    Msg("[GOYU memdiag] %s private=%llu MB working_set=%llu MB | textures=%u (%llu MB) staging=%u (%llu MB) | lua=%d MB | client_objects=%u alife_objects=%u | painter_assets=%u (%llu MB)",
+        tag, u64(pmc.PrivateUsage) / mb, u64(pmc.WorkingSetSize) / mb, tex_count, tex / mb, staging_count, staging / mb,
+        lua_kb < 0 ? -1 : lua_kb / 1024, client_objects, alife_objects, painter_count, painter / mb);
+}
+
 CLevel::~CLevel()
 {
+    GoyuMemDiag("level_destroy_begin");
     PROF_EVENT("CLevel::~CLevel");
+    painter_burn_host::releaseWorld(PainterWorldCookie());
+    PainterStopSpawnPrefetch();
+    PainterRetireSpawnStream();
+    xr_delete(m_painter_spawn_stream);
     //crash_saving::save_impl = nullptr; // CLevel not available, disable crash save
     FirstPerson::Reset();
     hud_model_prefetch_wait();
@@ -358,6 +416,7 @@ CLevel::~CLevel()
     xr_delete(spawn_events_data);
     xr_delete(prefetch_events);
     xr_delete(prefetched_models);
+    // Worker was joined before any queue, renderer or world data was freed.
 #endif
 
     xr_delete(m_pBulletManager);
@@ -399,6 +458,7 @@ CLevel::~CLevel()
         StopSaveDemo();
     }
     deinit_compression();
+    GoyuMemDiag("level_destroy_end");
 }
 
 shared_str CLevel::name() const
@@ -533,13 +593,14 @@ bool CLevel::PostponedSpawn(u16 id)
 {
     PROF_EVENT("ProcessGameEvents PostponedSpawn", PROF_CAT(GameLogic));
 
+    const bool painter_pending=m_painter_spawn_stream&&m_painter_spawn_stream->Pending(id);
     xrSRWLockGuard g(prefetch_lock, true);
     auto queue = prefetch_events;
     auto it = std::find_if(queue->begin(), queue->end(), [id, this](prefetch_event& E) { return PostponedSpawnFind(id, E.p); });
 
     auto& queue2 = spawn_events->queue;
     auto it2 = std::find_if(queue2.begin(), queue2.end(), [id, this](const NET_Event& E) { return PostponedSpawnFind(id, E); });
-    return it != queue->end() || it2 != queue2.end();
+    return it != queue->end() || it2 != queue2.end() || painter_pending;
 }
 
 int CLevel::GetSpawnEventPriority(const NET_Event& e) const
@@ -594,9 +655,9 @@ void CLevel::ProcessPrefetchEvents(void* args)
 
     while (true)
     {
-        WaitForSingleObject(prefetch_thread_signal, 200); // wait for prefetch queue event to be signaled; wakes regularly so a close signal is never missed
-
-        if (*closeSignal == true)
+        const auto state=painter_stream::WaitForPrefetch(*closeSignal,prefetch_thread_signal);
+        R_ASSERT2(state!=painter_stream::PrefetchWait::Failed,"Native prefetch wait failed");
+        if (state==painter_stream::PrefetchWait::Stopped)
         {
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] closeSignal received, destroying thread");
             closePrefetchThreadSignal();
@@ -662,6 +723,9 @@ void CLevel::ProcessPrefetchEvents(void* args)
             for (auto& E : saved_prefetch_events)
             {
                 spawn_events->insert(E.p); // reinsert the event to spawn_events queue for further processing
+                spawn_events->queue.back().painter_stamp=E.painter_stamp;
+                spawn_events->queue.back().painter_prefetched=true;
+                spawn_events->queue.back().painter_had_alife_object=E.hasAlifeObject;
                 spawn_events_data->emplace(E.id, E); // store the prefetch event data for later use in ProcessSpawnEvents
             }
 
@@ -671,37 +735,8 @@ void CLevel::ProcessPrefetchEvents(void* args)
 }
 
 // demonized: If called manually, be aware of ProcessPrefetchEvents thread, which may modify spawn_events queue at the same time, maybe fix later
-void CLevel::ProcessSpawnEvents()
+bool CLevel::PainterDispatchSpawn(const NET_Event& E)
 {
-    PROF_EVENT("ProcessSpawnEvents", PROF_CAT(GameLogic));
-
-    xr_vector<NET_Event> events_to_process;
-    spawn_events_data_map spawn_events_data_copy;
-	{
-		xrSRWLockGuard g(prefetch_lock);
-		if (!spawn_events->queue.empty())
-		{
-			events_to_process.swap(spawn_events->queue);
-		}
-        if (!spawn_events_data->empty())
-        {
-            spawn_events_data_copy.swap(*spawn_events_data);
-        }
-	}
-
-	// In play, spread a burst over frames: one stalker with its script binder costs about 13 ms,
-	// and A-Life often brings a squad online at once. The queue order (parentless objects first,
-	// then their items) is kept, so an item never runs before its deferred parent. Loading
-	// screens spawn everything at once.
-	const bool spread = !Device.dwPrecacheFrame && !load_screen_renderer.b_registered;
-	CTimer budget;
-	budget.Start();
-	size_t next = 0;
-	for (; next < events_to_process.size(); ++next)
-	{
-		if (spread && next && budget.GetElapsed_ms_f() > 4.f)
-			break;
-		const auto& E = events_to_process[next];
 		auto data = make_intrusive<ProcessNetPacket>();
 		u16 ID, dest, type;
 		NET_Packet& P = data->P;
@@ -719,7 +754,7 @@ void CLevel::ProcessSpawnEvents()
 		{
 			CObject* parent = Objects.net_Find(parent_id);
 			if (!parent || parent->getDestroy())
-				continue;
+				return false;
 		}
 
 		// The same object can be queued twice when it went online, offline and online again while
@@ -731,22 +766,17 @@ void CLevel::ProcessSpawnEvents()
 			{
 				if (present->getDestroy())
 				{
+					// GOYU 2026-12-11: Painter dispatches one event at a time; put the spawn back in the queue (retried next frame)
 					xrSRWLockGuard g(prefetch_lock);
 					spawn_events->queue.push_back(E);
-					auto waiting = spawn_events_data_copy.find(obj_id);
-					if (waiting != spawn_events_data_copy.end() && spawn_events_data->find(obj_id) == spawn_events_data->end())
-						spawn_events_data->insert(*waiting);
 				}
 				else
 					Msg("* spawn of [%s][%d] skipped: the object is already on the level", section.c_str(), obj_id);
-				continue;
+				return false;
 			}
 		}
 
 		if (spawn_antifreeze_debug) Msg("[ProcessSpawnEvents] spawning section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
-
-        // If the object was in alife, but now its absent, skip it
-        auto spawn_data_it = spawn_events_data_copy.find(obj_id);
 
 		// demonized: If item is II_BOLT class - go through anyway
 		if (pSettings->line_exist(section.c_str(), "class") && strstr(pSettings->r_string(section.c_str(), "class"), "II_BOLT") != nullptr)
@@ -755,39 +785,37 @@ void CLevel::ProcessSpawnEvents()
 			goto spawn;
 		}
 
-		// Gone from the server while its spawn waited: its destroy event found no client object, so this one would
-		// never be destroyed, and its net export breaks the server when the ID goes to another object.
+		// smoke 45eea30a2: gone from the server while its spawn waited: its destroy event found no client object, so this
+		// one would never be destroyed, and its net export breaks the server when the ID goes to another object.
 		if (Server)
 		{
 			const CSE_Abstract* entity = Server->ID_to_entity(obj_id);
 			if (!entity || entity->s_name != section)
 			{
 				if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] server entity gone or replaced, do not spawn, section %s, obj_id %d", section.c_str(), obj_id);
-				continue;
+				return false;
 			}
 		}
 
-        if (spawn_data_it != spawn_events_data_copy.end())
-        {
-            if (spawn_data_it->second.hasAlifeObject)
-            {
-                auto obj = ai().alife().objects().object(obj_id);
-                if (!obj || !obj->m_bOnline)
-                {
-                    if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] object absent or offline, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
-                    continue;
-                }
-            }
-        }        
+        // Preserve the original prefetch-time ALife membership and online
+        // filter independently of whether an additional lifetime witness exists.
+        if(E.painter_prefetched&&E.painter_had_alife_object){
+            auto* object=ai().alife().objects().object(obj_id);
+            if(!object||!object->m_bOnline)return false;
+        }
+        if(E.painter_stamp.authenticated){
+            auto* current=Server?Server->ID_to_entity(obj_id):nullptr;
+            if(!current||current->PainterBirthCookie()!=E.painter_stamp.owner.server_birth)return false;
+        }
 
 		// If there is a parent of this object, check if its still in alife
-		if (parent_id != 0xffff)
+		if (E.painter_prefetched&&parent_id != 0xffff)
 		{
 			auto parent_obj = ai().alife().objects().object(parent_id);
 			if (!parent_obj || !parent_obj->m_bOnline)
 			{
 				if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] parent object is not in alife, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
-				continue;
+				return false;
 			}
 		}
 
@@ -795,30 +823,28 @@ void CLevel::ProcessSpawnEvents()
 		u16 dummy16;
 		P.r_begin(dummy16);
 		cl_Process_Spawn(P);
-	}
-	deferred_spawn_ids.clear();
-	if (next < events_to_process.size())
-	{
-		xrSRWLockGuard g(prefetch_lock);
-		// the deferred events keep their prefetch data; the prefetch thread may have added newer entries
-		for (size_t i = next; i < events_to_process.size(); ++i)
-		{
-			NET_Packet P;
-			events_to_process[i].implication(P);
-			u16 parent_id;
-			shared_str section;
-			const u16 obj_id = GetSpawnInfo(P, parent_id, section);
-			deferred_spawn_ids.push_back(obj_id);
-			const auto it = spawn_events_data_copy.find(obj_id);
-			if (it != spawn_events_data_copy.end())
-				spawn_events_data->emplace(it->first, it->second);
-		}
-		std::sort(deferred_spawn_ids.begin(), deferred_spawn_ids.end());
-		auto& queue = spawn_events->queue;
-		queue.insert(queue.begin(), std::make_move_iterator(events_to_process.begin() + next),
-			std::make_move_iterator(events_to_process.end()));
-	}
+        return true;
 }
+
+void CLevel::ProcessSpawnEvents()
+{
+    PROF_EVENT("ProcessSpawnEvents");
+    xr_vector<NET_Event> events;
+    {
+        xrSRWLockGuard guard(prefetch_lock);
+        events.swap(spawn_events->queue);
+        spawn_events_data->clear();
+    }
+    for(auto& event:events){
+        const auto result=m_painter_spawn_stream?m_painter_spawn_stream->Admit(event,true):painter_stream::Admission::Forward;
+        if(result==painter_stream::Admission::Held)continue;
+        if(result==painter_stream::Admission::Retry){
+            xrSRWLockGuard guard(prefetch_lock);spawn_events->queue.push_back(std::move(event));continue;
+        }
+        if(PainterDispatchSpawn(event)&&m_painter_spawn_stream)m_painter_spawn_stream->SpawnApplied(event);
+    }
+}
+
 #endif
 
 void CLevel::ProcessGameEvents()
@@ -844,6 +870,7 @@ void CLevel::ProcessGameEvents()
 		for (auto it = events_to_process.begin(); it != events_to_process.end(); )
 		{
 			PROF_EVENT("ProcessGameEvents game_events queue", PROF_CAT(GameLogic));
+			NET_Event& painter_event=*it;
 			u16 ID = it->ID;
 			u16 dest = it->destination;
 			u16 type = it->type;
@@ -852,16 +879,16 @@ void CLevel::ProcessGameEvents()
 			auto& P = data->P;
 			it->implication(P);
 
+            if(m_painter_spawn_stream&&(ID==M_EVENT||(ID==M_SPAWN&&!m_painter_spawn_stream->Ordinary(painter_event)))){
+                const auto admission=m_painter_spawn_stream->Admit(painter_event,false);
+                if(admission!=painter_stream::Admission::Forward){
+                    if(admission==painter_stream::Admission::Retry){xrSRWLockGuard guard(prefetch_lock);game_events->queue.push_back(std::move(painter_event));}
+                    ++it;continue;
+                }
+            }
 //AVO: spawn antifreeze implementation, originally by alpet, reritten by demonized
 #ifdef SPAWN_ANTIFREEZE
-			if (!deferred_spawn_ids.empty() && M_EVENT == ID &&
-				std::binary_search(deferred_spawn_ids.begin(), deferred_spawn_ids.end(), dest))
-			{
-				events_to_postpone.push_back(*it);
-				it++;
-				continue;
-			}
-			if (spawn_antifreeze && g_bootComplete)
+			if (spawn_antifreeze && g_bootComplete&&(!m_painter_spawn_stream||m_painter_spawn_stream->Ordinary(painter_event)))
 			{
 				// Postpone M_EVENT for postponed spawns
 				//if (M_EVENT == ID && PostponedSpawn(dest))
@@ -885,6 +912,16 @@ void CLevel::ProcessGameEvents()
 						if (pSettings->line_exist("spawn_antifreeze_ignore", section))
 						{
 							return false;
+						}
+						// Severed body parts spawned by the engine (name_replace painter_damaged_*): their visual is the
+						// NPC's own, already resident; a prefetch would only park them one more frame. The name follows
+						// the section in the spawn packet (CSE_Abstract::Spawn_Read); the read position is restored.
+						{
+							const u32 saved_pos = P.r_pos; u16 header; P.r_begin(header);
+							shared_str spawn_section; P.r_stringZ(spawn_section); string256 spawn_name; P.r_stringZ(spawn_name);
+							P.r_pos = saved_pos;
+							if (!strncmp(spawn_name, "painter_damaged_", 16))
+								return false;
 						}
 
 						bool valid = true;
@@ -960,6 +997,7 @@ void CLevel::ProcessGameEvents()
 							E.hud_models = hud_models;
                             E.id = obj_id;
                             E.hasAlifeObject = obj != nullptr;
+                            E.painter_stamp=painter_event.painter_stamp;
 
 							events_to_prefetch.push_back(E);
 
@@ -976,6 +1014,7 @@ void CLevel::ProcessGameEvents()
 						E.p = P;
 						E.id = obj_id;
 						E.hasAlifeObject = ai().alife().objects().object(obj_id, true) != nullptr;
+						E.painter_stamp=painter_event.painter_stamp;
 
 						events_to_prefetch.push_back(E);
 						it++; // Move to next event
@@ -1002,9 +1041,15 @@ void CLevel::ProcessGameEvents()
 					}
 #endif
 
+                    if(m_painter_spawn_stream){
+                        const auto admission=m_painter_spawn_stream->Admit(painter_event,true);
+                        if(admission==painter_stream::Admission::Held)break;
+                        if(admission==painter_stream::Admission::Retry){xrSRWLockGuard guard(prefetch_lock);game_events->queue.push_back(std::move(painter_event));break;}
+                    }
 					u16 dummy16;
 					P.r_begin(dummy16);
 					cl_Process_Spawn(P);
+                    if(m_painter_spawn_stream)m_painter_spawn_stream->SpawnApplied(painter_event);
 					break;
 				}
 			case M_EVENT:
@@ -1130,6 +1175,12 @@ void CLevel::SkipMusicTrack()
 
 BOOL mt_ph_commander = FALSE;
 BOOL mt_TaskManager = FALSE;
+void PainterSpawnFrameFlush(u32 current_frame); // Level_network_spawn.cpp (R11 spawn attribution)
+
+#include "PainterFlightTiming.h"
+#include "../Layers/xrRender/PainterHitMain.h"
+#include "PainterBurnHost_impl.h"
+
 #if XRCORE_PROFILER == PROFILER_OPTICK
 extern std::atomic<u32> g_prof_stalker_updates;
 extern std::atomic<u32> g_prof_binder_updates;
@@ -1138,9 +1189,19 @@ void CLevel::OnFrame()
 {
 	PROF_EVENT("CLevel::OnFrame()", PROF_CAT(GameLogic));
     PERF_SCOPE("main_level_frame", "CLevel::OnFrame", Device.dwFrame);
-
-    // demonized: update wallmarks before rendering
-    ::Render->update_Wallmarks();
+	{
+		static u32 goyu_memdiag_next = 0;
+		if (!Device.dwPrecacheFrame && Device.dwTimeGlobal >= goyu_memdiag_next)
+		{
+			const bool first = goyu_memdiag_next == 0 || Device.dwTimeGlobal - goyu_memdiag_next > 60000;
+			goyu_memdiag_next = Device.dwTimeGlobal + 30000;
+			GoyuMemDiag(first ? "in_game_first" : "in_game");
+		}
+	}
+	PainterSpawnFrameFlush(Device.dwFrame);
+	painter_hit_main::flush_volley(Device.dwFrame);
+    painter_flight_perf::flush(Device.dwFrame);
+    painter_burn_host::frame();
 
     // demonized: update wallmarks before rendering
     ::Render->update_Wallmarks();
@@ -1211,6 +1272,7 @@ void CLevel::OnFrame()
 	}
 #endif
 
+	if(m_painter_spawn_stream)m_painter_spawn_stream->Advance();
 	if (m_bNeed_CrPr)
 		make_NetCorrectionPrediction();
 	if (!g_dedicated_server)
@@ -1334,8 +1396,11 @@ void CLevel::OnFrame()
 	if (!defer_ph_commander)
 	{
 		PROF_EVENT("m_ph_commander", PROF_CAT(Script));
-		if (CScriptProcess* sp = ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel))
-			sp->update();
+        {
+            BloodNativeProfile::Scope profileScript(BloodNativeProfile::Stage::ScriptLevelUpdate);
+		    if (CScriptProcess* sp = ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel))
+			    sp->update();
+        }
 
 		{
 			PROF_EVENT("ph_commander", PROF_CAT(Physics));
@@ -1402,6 +1467,7 @@ void CLevel::script_gc()
 		PROF_EVENT("m_ph_commander", PROF_CAT(Script));
 		{
 			PERF_SCOPE("script_process", "CLevel::script_gc");
+			BloodNativeProfile::Scope profileScript(BloodNativeProfile::Stage::ScriptLevelUpdate);
 			if (CScriptProcess* sp = ai().script_engine().script_process(ScriptEngine::eScriptProcessorLevel))
 				sp->update();
 		}
@@ -2080,3 +2146,33 @@ CZoneList::~CZoneList()
 	clear();
 	destroy();
 }
+
+void CLevel::PainterStopSpawnPrefetch()
+{
+#ifdef SPAWN_ANTIFREEZE
+    if(!m_painter_prefetch_thread)return;
+    closeSignal.store(true,std::memory_order_release);unpausePrefetchThreadSignal();
+    R_ASSERT2(WaitForSingleObject(m_painter_prefetch_thread,INFINITE)==WAIT_OBJECT_0,"Spawn prefetch join failed");
+    CloseHandle(m_painter_prefetch_thread);m_painter_prefetch_thread=nullptr;
+#endif
+}
+void CLevel::PainterRetireSpawnStream(){if(m_painter_spawn_stream)m_painter_spawn_stream->WorldStopped();}
+bool CLevel::PainterNativeBacklogBefore(const NET_Event& event)
+{
+    const auto& candidate=event.painter_stamp;if(!candidate.authenticated||!candidate.arrival)return false;
+    auto same=[](const painter_stream::Birth& a,const painter_stream::Birth& b){return a.world==b.world&&a.activation==b.activation&&a.server_birth==b.server_birth&&a.id==b.id;};
+    auto blocks=[&](const NET_Event& older){
+        const auto& at=older.painter_stamp;
+        if(!at.authenticated||!at.arrival||at.arrival>=candidate.arrival)return false;
+        if(same(at.owner,candidate.owner))return true;
+        for(unsigned d=0;d<candidate.dependency_count;++d)if(same(at.owner,candidate.dependencies[d]))return true;
+        return false;
+    };
+    xrSRWLockGuard guard(prefetch_lock,true);
+    for(const auto& older:game_events->queue)if(blocks(older))return true;
+#ifdef SPAWN_ANTIFREEZE
+    for(const auto& older:spawn_events->queue)if(blocks(older))return true;
+#endif
+    return false;
+}
+#include "painter_stream/NativeStream_impl.h"

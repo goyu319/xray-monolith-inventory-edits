@@ -44,6 +44,12 @@ bool check_grass_shadow(light* L, CFrustum VB)
 	return true;
 }
 
+#ifdef USE_DX11
+// firerework: lights in the fire's smoky air (PainterFire_impl.h AirLight)
+namespace PainterFire { bool AirLight(const Fvector& position); }
+static xr_vector<light*> painterAirBeams; // the shadowed spot lights given shafts for the group of lights being drawn
+#endif
+
 void CRender::render_lights(light_Package& LP)
 {
 	stats.ls_shadowed_in += (u32)LP.v_shadowed.size();
@@ -336,6 +342,17 @@ void CRender::render_lights(light_Package& LP)
 #if defined(USE_DX10) || defined(USE_DX11)
 					PIX_EVENT(RENDER_SHADOWS);
 #endif
+#ifdef USE_DX11
+					// firerework: a shadowed spot light (a flashlight, a lamp) standing in the fire's smoky air shows its shafts in it
+					// while it stands there - its own setting is given back once this group of lights is drawn (a fire's lamps
+					// keep their own shafts)
+					if (!L->flags.bVolumetric && L->flags.bShadow && L->flags.type == IRender_Light::SPOT &&
+						!(L->m_parent && L->m_parent->flags.bFireSource) && PainterFire::AirLight(L->position))
+					{
+						L->flags.bVolumetric = TRUE;
+						painterAirBeams.push_back(L);
+					}
+#endif
 					if (g.deferred || g.forward)
 					{
 						L_spot_s.push_back(L);
@@ -436,6 +453,10 @@ void CRender::render_lights(light_Package& LP)
 
 				L_spot_s.clear();
 			}
+#ifdef USE_DX11
+			for (light* B : painterAirBeams) B->flags.bVolumetric = FALSE; // firerework: their own setting back
+			painterAirBeams.clear();
+#endif
 		}
 	}
 

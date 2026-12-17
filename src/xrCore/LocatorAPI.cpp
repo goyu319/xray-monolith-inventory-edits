@@ -1543,6 +1543,8 @@ CStreamReader* CLocatorAPI::rs_open(LPCSTR path, LPCSTR _fname)
 
 IReader* CLocatorAPI::r_open(LPCSTR path, LPCSTR _fname)
 {
+	// Painter V13 source edits are applied where the engine reads shader and script sources
+	// (ShaderSourceCRC.cpp / PainterSourceEdits.inl, BloodEngine's own hooks).
 	return (r_open_impl<IReader>(path, _fname));
 }
 

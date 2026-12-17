@@ -239,6 +239,8 @@ public:
 	attachable_hud_item* HudItemDataIfActor();
 	// Called by HudItemData right after the HUD model is loaded
 	virtual void on_hud_item_data_loaded() {}
+	// Material inspection must not allocate/load a HUD model during inventory callbacks.
+	attachable_hud_item* HudItemDataIfPresent() const noexcept { return m_attachable; }
 	bool IsAttachedToHUD();
 	virtual bool ParentIsActor();
 	virtual float GetNearWallRange();

@@ -5,6 +5,7 @@
 #include <imgui/IconsFontAwesome6.h>
 #include "device.h"
 #include "IGame_Persistent.h"
+#include "steam_audio_debug.h"
 #include "peak_volumetric_debug.h"
 #include "steam_audio_debug.h"
 

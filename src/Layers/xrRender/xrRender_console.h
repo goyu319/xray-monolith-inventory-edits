@@ -107,6 +107,7 @@ extern ECORE_API int ps_r__LightSleepFrames;
 extern ECORE_API float ps_r__Detail_l_ambient;
 extern ECORE_API float ps_r__Detail_l_aniso;
 extern ECORE_API float ps_r__Detail_density;
+extern ECORE_API u32 ps_r__grass_instancing;
 extern ECORE_API float ps_r__Detail_height;
 extern ECORE_API int ps_r__detail_shadow_cull;
 extern ECORE_API int ps_r__detail_rows;
@@ -463,6 +464,7 @@ extern ECORE_API int ps_r__tex_evict_enabled;
 extern ECORE_API int ps_r__tex_evict_age_frames;
 extern ECORE_API int ps_r__tex_evict_batch_size;
 extern ECORE_API int ps_r__tex_evict_interval;
+extern ECORE_API int ps_r__tex_staging_age_frames;
 
 // Texture residency, phase 1-2: non-blocking binds and wait/VRAM telemetry
 extern ECORE_API int ps_r__tex_nowait;

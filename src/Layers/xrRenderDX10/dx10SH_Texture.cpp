@@ -4,6 +4,9 @@
 #pragma hdrstop
 
 #include "../xrRender/ResourceManager.h"
+#ifdef USE_DX11
+#include "../xrRender/PainterLeafViewKey.h"
+#endif
 
 void fix_texture_name(LPSTR fn);
 
@@ -254,8 +257,20 @@ void CTexture::stream_request()
 {
 	texture_stream::request(ref_texture(this));
 }
+// Owner-thread adoption for private dynamic resources. Native textures/views
+// already exist; never wait for loading or ask the driver to allocate here.
+bool CTexture::surface_set_prepared(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
+{
+    if(IsLoading() || !surf || !view || !cName.size() || !strstr(cName.c_str(), "$user$"))return false;
+    surf->AddRef();view->AddRef();
+    auto* oldSurface=pSurface;auto* oldView=m_pSRView;
+    pSurface=surf;m_pSRView=view;desc_cache=nullptr;
+    flags.bUser=true;flags.bLoaded=true;flags.bLoadedAsStaging=false;
+    bind=xr_make_delegate(this,&CTexture::apply_normal);
+    _RELEASE(oldSurface);_RELEASE(oldView);
+    return true;
+}
 #endif
-
 void CTexture::surface_set(ID3DBaseTexture* surf)
 {
 	PROF_WAIT_LOADING()
@@ -276,6 +291,10 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 	_RELEASE(m_pSRView);
 
 	pSurface = surf;
+#ifdef USE_DX11
+    _RELEASE(painterLeafView);
+    painterLeafView=PainterLeafContent::viewOf(surf);
+#endif
 
 	if (pSurface)
 	{
@@ -332,6 +351,9 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 		else
 			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
 	}
+#ifdef USE_DX11
+    PainterBloodTextureSource::publish(&painter_blood_snapshot, pSurface, m_pSRView, cName.c_str());
+#endif
 }
 
 // binds a resource through a view made for it, for buffers the default view cannot describe
@@ -363,6 +385,15 @@ ID3DBaseTexture* CTexture::surface_get()
 	return pSurface;
 }
 
+#ifdef USE_DX11
+void __stdcall CTexture::apply_leaf_wood(u32 stage)
+{
+    // Shader lists keep this proxy and its exact source alive. Native s_base binds the diffuse.
+    CTexture* source=painterLeafSource._get();
+    SRVSManager.SetPSResource(stage,source ? source->painterLeafView : nullptr);
+}
+#endif
+
 void CTexture::surface_swap(CTexture& other)
 {
 	wait_for_loading();
@@ -375,6 +406,9 @@ void CTexture::surface_swap(CTexture& other)
 
 void CTexture::PostLoad()
 {
+#ifdef USE_DX11
+    if (painterLeafSource._get()) {bind=xr_make_delegate(this,&CTexture::apply_leaf_wood);return;}
+#endif
 	if (pTheora) bind = xr_make_delegate(this, &CTexture::apply_theora);
 	else if (pAVI) bind = xr_make_delegate(this, &CTexture::apply_avi);
 	else if (!seqDATA.empty()) bind = xr_make_delegate(this, &CTexture::apply_seq);
@@ -472,6 +506,10 @@ void CTexture::ProcessStaging()
 		VERIFY(!"CTexture::ProcessStaging unsupported dimensions.");
 	}
 
+#ifdef USE_DX11
+    if (painterLeafView) pTargetSurface->SetPrivateDataInterface(PainterLeafContent::woodViewKey,painterLeafView);
+    PainterBloodTextureSource::propagate(pSurface, pTargetSurface);
+#endif
 	HW.pContext->CopyResource(pTargetSurface, pSurface);
 	/*
 	for( int i=0; i<iNumSubresources; ++i)
@@ -934,6 +972,8 @@ void CTexture::Load()
 #ifdef USE_DX11
 		if (pSurface && !strstr(Core.Params, "-no_texture_transition_reuse"))
 			transitionSourceKey = ReuseSourceKey();
+        _RELEASE(painterLeafView);
+        painterLeafView=PainterLeafContent::viewOf(pSurface);
 #endif
 
 		if (GetUsage() == D3D_USAGE_STAGING)
@@ -965,7 +1005,11 @@ void CTexture::Load()
 		if (pSurface && bCreateView)
 			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
 	}
+#ifdef USE_DX11
+    PainterBloodTextureSource::publish(&painter_blood_snapshot, pSurface, m_pSRView, cName.c_str());
+#endif
 	PostLoad();
+	dwLoadedFrame = RDEVICE.dwFrame;
 	flags.bLoaded = true;
 	bLoading.store(false, std::memory_order_release);
 }
@@ -1023,6 +1067,9 @@ void CTexture::Unload()
 #endif // DEBUG
 	_RELEASE(pSurface);
 	_RELEASE(m_pSRView);
+#ifdef USE_DX11
+    _RELEASE(painterLeafView);
+#endif
 
 	xr_delete(pAVI);
 	xr_delete(pTheora);

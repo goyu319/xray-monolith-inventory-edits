@@ -5,7 +5,12 @@
 #include "../../xrEngine/customhud.h"
 #include "../../xrEngine/xr_object.h"
 #include "../xrRender/SkeletonCustom.h"
+#include "../xrRender/BloodNativeProfile.h"
+#include "../xrRender/BloodGpuParticles.h"
+#include "../xrRender/PainterFire.h"
 #include "../../xrParticles/ParticlesAsyncManager.h"
+
+extern int r_blood_gpu;
 
 #include "../xrRender/QueryHelper.h"
 #include "../../Include/xrAPI/xrAPI.h"          // pip DRender, the debug-line backend for the scope_debug world overlay
@@ -145,9 +150,13 @@ void CRender::Render()
 		g_peak_volumetric_debug.Begin(Device.dwFrame);
 		g_peak_volumetric_debug.dx11Seen = true;
 	}
+	BloodNativeProfile::Scope bloodBeforeWallmarks(BloodNativeProfile::Stage::RenderSceneBeforeWallmarks, Device.dwFrame);
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
 	dlss::EndScene();
+	// firerework: the fire's own smoky air - its map for this frame's shaders; the weather's fog is left alone (smokeair
+	// thickened it here)
+	PainterFire::AirFrame();
 	GMBase.RGraph.mapHUDNativeUi.clear(); // Never retain packets across views/menu/reset.
 	GMBase.RGraph.mapDlssEffects.clear();
 	GMBase.RGraph.mapDlssHudEffects.clear();
@@ -211,6 +220,8 @@ void CRender::Render()
 
 	if ((Device.dwFrame % (u32)ps_r__tex_evict_interval) == 0)
 		dxRenderDeviceRender::Instance().Resources->EvictStalledTextures();
+	else if ((Device.dwFrame % 60u) == 30u)
+		dxRenderDeviceRender::Instance().Resources->EvictIdleStaging();
 	dxRenderDeviceRender::Instance().Resources->ResidencyFrame();
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
@@ -444,12 +455,16 @@ void CRender::renderGBuffer(bool clearGraph)
 	{
 		PIX_EVENT(DEFER_WALLMARKS);
 		if (Target == TargetMain) svp_stats::section_begin(svp_stats::SEC_G_WALLMARKS);
-		Target->phase_wallmarks();
+		{
+			BloodNativeProfile::Scope bloodWallmarkSetup(BloodNativeProfile::Stage::RenderWallmarkSetup, Device.dwFrame);
+			Target->phase_wallmarks();
+		}
 
 		Wallmarks->Render(); // wallmarks has priority as normal geometry
 		if (Target == TargetMain) svp_stats::section_end(svp_stats::SEC_G_WALLMARKS);
 	}
 
+	BloodNativeProfile::Scope bloodAfterWallmarks(BloodNativeProfile::Stage::RenderSceneAfterWallmarks, Device.dwFrame);
 	// full screen pass to mark msaa-edge pixels in highest stencil bit
 	if (RImplementation.o.dx10_msaa)
 	{
@@ -570,6 +585,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	// accumulate is replayed into the SVP by the dual_accum hook (inside render_sun_cascade + below)
 	if (bSUN) //bSUN && Device.dwFrame & 1 --Delayed sun update. Worth to check it in future
 	{
+		BloodNativeProfile::Scope bloodSun(BloodNativeProfile::Stage::RenderSun, Device.dwFrame);
 		PIX_EVENT_C(DEFER_SUN, dx10_marker_lights);
 		svp_stats::note_sun();
 		svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
@@ -663,6 +679,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 	// (it replays the accumulate into the SVP via dual_accum, sharing the maps), non dependant on OCCQ
 	svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS); // svp mirror nests here through the hook
 	{
+		BloodNativeProfile::Scope bloodLightsNormal(BloodNativeProfile::Stage::RenderLightsNormal, Device.dwFrame);
 		PIX_EVENT_C(DEFER_LIGHT_NO_OCCQ, dx10_marker_lights);
 		Target->phase_accumulator();
 		CTimer spike_timer;
@@ -673,6 +690,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 
 	// Lighting, dependant on OCCQ
 	{
+		BloodNativeProfile::Scope bloodLightsPending(BloodNativeProfile::Stage::RenderLightsPending, Device.dwFrame);
 		PIX_EVENT_C(DEFER_LIGHT_OCCQ, dx10_marker_lights);
 		CTimer spike_timer;
 		spike_timer.Start();
@@ -733,6 +751,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp)
 
 	// Postprocess
 	{
+		BloodNativeProfile::Scope bloodCombine(BloodNativeProfile::Stage::RenderCombine, Device.dwFrame);
 		PIX_EVENT_C(DEFER_LIGHT_COMBINE, dx10_marker_lights);
 		svp_stats::section_begin(svp_stats::SEC_MAIN_COMBINE);
 		Target->phase_combine();
@@ -836,6 +855,7 @@ void CRender::EndUI3DIconAtlas()
 
 void CRender::render_forward()
 {
+	BloodNativeProfile::Scope bloodForward(BloodNativeProfile::Stage::RenderForward, Device.dwFrame);
 	RImplementation.o.distortion = RImplementation.o.distortion_enabled; // enable distorion
 
 	//******* Main render - second order geometry (the one, that doesn't support deffering)
@@ -856,6 +876,7 @@ void CRender::render_forward()
 		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
 		CParticlesAsync::Wait();
 		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_bus_keep_forward();
+		BloodGpuParticles::Prepare(r_blood_gpu != 0);
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 		// pip the scope view has no pass after an upscaler: it draws the main view's held effects here
 		if (Target != TargetMain && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
@@ -866,12 +887,14 @@ void CRender::render_forward()
 		GMBase.fade_render(); // faded-portals
 		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
 		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_forward();
+		PainterFire::Render(); // baked fire pictures (PainterFire_impl.h)
 		//g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
 
 		// Item and camera attachment UI draws before the sorted HUD so nearer glass and the post chain cover it
 		// pip main view only, the scope image has no attachment UI
 		if (g_hud && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 		{
+			BloodNativeProfile::Scope bloodHud(BloodNativeProfile::Stage::RenderHud, Device.dwFrame);
 			PROF_EVENT("render_hud", PROF_CAT(Rendering));
 			if (!GMBase.RGraph.hasNativeHudAttachments && g_hud->RenderActiveItemUIQuery())
 				GMBase.r_dsgraph_render_hud_ui();
@@ -935,3 +958,4 @@ void CRender::ScopeEnd(u32 scope)
 	if (scope != gpu_timeline::no_scope)
 		gpu_timeline::scope_end(scope);
 }
+#include "../xrRender/PainterFire_impl.h"

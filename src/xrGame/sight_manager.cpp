@@ -16,6 +16,9 @@
 #include "stalker_animation_manager.h"
 #include "weapon.h"
 #include "bodycam_npc_handling.h"
+#include "../Include/xrRender/Kinematics.h"
+#include "../Include/xrRender/KinematicsAnimated.h"
+#include "../xrEngine/SkeletonMotions.h"
 
 using MonsterSpace::SBoneRotation;
 

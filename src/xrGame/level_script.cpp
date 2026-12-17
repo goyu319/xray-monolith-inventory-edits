@@ -70,8 +70,236 @@
 #include "cover_manager.h"
 #include "cover_point.h"
 #include "ActorCondition.h"
+#include "ai/monsters/basemonster/base_monster.h"
+#include "PainterDeformationSettings.h"
+#include "PainterExitSurface.h"
+#include "ai/stalker/ai_stalker.h"              // sitdiag
+#include "stalker_animation_manager.h"          // sitdiag
+#include "stalker_animation_script.h"           // sitdiag
+#include "game_object_space.h"                  // sitdiag
+#include "script_callback_ex.h"                 // sitdiag
+#include "../Include/xrRender/Kinematics.h"     // sitdiag
+#include "../Include/xrRender/animation_blend.h" // sitdiag
 
 using namespace luabind;
+// Synchronous exact-hit mesh exit; no positions, lookup identities or shot origins supplied by Lua are trusted.
+static ::luabind::object painter_native_exit_surface_hit(const ::luabind::object& request)
+{
+    auto* vm=request.lua_state();auto reply=::luabind::newtable(vm);reply["ok"]=false;
+    if(request.type()!=LUA_TTABLE)return reply;
+    auto integer=[&](LPCSTR name,u32& out){const ::luabind::object field=request[name];
+        if(field.type()!=LUA_TNUMBER)return false;const double n=::luabind::object_cast<double>(field);
+        if(!std::isfinite(n)||n<0.||n>4294967295.||n!=std::floor(n))return false;out=u32(n);return true;};
+    painter_exit_surface::Request value{};
+    if(!integer("owner_id",value.owner)||!integer("hit_bone",value.bone)||!integer("bullet_id",value.bullet)||
+        !integer("initiator",value.initiator)||!integer("weapon_id",value.weapon))return reply;
+    const ::luabind::object incoming=request["incoming"];
+    if(incoming.type()==LUA_TTABLE){
+        auto coordinate=[&](LPCSTR key,float& out){const ::luabind::object field=incoming[key];
+            if(field.type()!=LUA_TNUMBER)return false;const double n=::luabind::object_cast<double>(field);
+            if(!std::isfinite(n)||std::abs(n)>1e6)return false;out=float(n);return true;};
+        if(!coordinate("x",value.incoming.x)||!coordinate("y",value.incoming.y)||!coordinate("z",value.incoming.z))return reply;
+    }else{const auto vector=::luabind::object_cast_nothrow<Fvector>(incoming);if(!vector)return reply;value.incoming=*vector;}
+    const ::luabind::object capture=request["capture_only"],token=request["capture_token"];
+    if(capture.type()!=LUA_TNIL){if(capture.type()!=LUA_TBOOLEAN)return reply;value.capture_only=::luabind::object_cast<bool>(capture);}
+    if(token.type()!=LUA_TNIL){if(token.type()!=LUA_TNUMBER)return reply;const double n=::luabind::object_cast<double>(token);
+        if(!std::isfinite(n)||n<1.||n>9007199254740991.||n!=std::floor(n))return reply;value.capture_token=u64(n);}
+    const ::luabind::object ammo=request["ammo_section"];
+    if(ammo.type()!=LUA_TNIL){if(ammo.type()!=LUA_TSTRING)return reply;value.ammo=::luabind::object_cast<LPCSTR>(ammo);}
+    painter_exit_surface::Reply surface;if(!painter_exit_surface::query(value,surface))return reply;
+    reply["owner_id"]=value.owner;reply["hit_bone"]=value.bone;reply["bullet_id"]=value.bullet;
+    if(surface.capture_token){reply["capture_token"]=double(surface.capture_token);reply["ok"]=true;return reply;}
+    auto point=::luabind::newtable(vm),normal=::luabind::newtable(vm);
+    point["x"]=surface.point.x;point["y"]=surface.point.y;point["z"]=surface.point.z;
+    normal["x"]=surface.normal.x;normal["y"]=surface.normal.y;normal["z"]=surface.normal.z;
+    reply["triangle_id"]=double(surface.triangle);reply["point"]=point;reply["normal"]=normal;reply["ok"]=true;return reply;
+}
+
+// Entry face of the same authenticated hit (R18): the impact particles aim along the struck triangle's normal.
+static ::luabind::object painter_native_surface_hit(const ::luabind::object& request)
+{
+    auto* vm=request.lua_state();auto reply=::luabind::newtable(vm);reply["ok"]=false;
+    if(request.type()!=LUA_TTABLE)return reply;
+    auto integer=[&](LPCSTR name,u32& out){const ::luabind::object field=request[name];
+        if(field.type()!=LUA_TNUMBER)return false;const double n=::luabind::object_cast<double>(field);
+        if(!std::isfinite(n)||n<0.||n>4294967295.||n!=std::floor(n))return false;out=u32(n);return true;};
+    painter_exit_surface::Request value{};
+    if(!integer("owner_id",value.owner)||!integer("hit_bone",value.bone)||!integer("bullet_id",value.bullet)||
+        !integer("initiator",value.initiator)||!integer("weapon_id",value.weapon))return reply;
+    const ::luabind::object incoming=request["incoming"];
+    if(incoming.type()==LUA_TTABLE){
+        auto coordinate=[&](LPCSTR key,float& out){const ::luabind::object field=incoming[key];
+            if(field.type()!=LUA_TNUMBER)return false;const double n=::luabind::object_cast<double>(field);
+            if(!std::isfinite(n)||std::abs(n)>1e6)return false;out=float(n);return true;};
+        if(!coordinate("x",value.incoming.x)||!coordinate("y",value.incoming.y)||!coordinate("z",value.incoming.z))return reply;
+    }else{const auto vector=::luabind::object_cast_nothrow<Fvector>(incoming);if(!vector)return reply;value.incoming=*vector;}
+    const ::luabind::object ammo=request["ammo_section"];
+    if(ammo.type()!=LUA_TNIL){if(ammo.type()!=LUA_TSTRING)return reply;value.ammo=::luabind::object_cast<LPCSTR>(ammo);}
+    painter_exit_surface::Reply surface;
+    if(!painter_exit_surface::query_entry(value,surface)){reply["unavailable"]=!painter_exit_surface::current;return reply;}
+    reply["owner_id"]=value.owner;reply["hit_bone"]=value.bone;reply["bullet_id"]=value.bullet;
+    auto point=::luabind::newtable(vm),normal=::luabind::newtable(vm);
+    point["x"]=surface.point.x;point["y"]=surface.point.y;point["z"]=surface.point.z;
+    normal["x"]=surface.normal.x;normal["y"]=surface.normal.y;normal["z"]=surface.normal.z;
+    reply["triangle_id"]=double(surface.triangle);reply["point"]=point;reply["normal"]=normal;reply["ok"]=true;return reply;
+}
+
+
+#include "PainterBurnAoe.inl"
+// Painter fire: a fire bottle broke at this place and its fire burns for `seconds`. True when the renderer draws it (the
+// caller then leaves its own explosion effect out); false when Painter fire is off or its files are missing.
+static bool painter_fire_bottle(const Fvector& position, float seconds)
+{
+    if (g_dedicated_server || !::Render) return false;
+    return ::Render->PainterFireBottle(position, seconds, Device.dwTimeGlobal ^ (u32(position.x * 131.f) + u32(position.z * 71.f)));
+}
+// The same, told the way the bottle flew: a bottle that hit the ground on its way throws its fuel on ahead.
+static bool painter_fire_bottle_contact(const Fvector& p,float seconds,const Fvector& flew,const Fvector& hit)
+{
+    if (g_dedicated_server || !::Render) return false;
+    return ::Render->PainterFireBottleContact(p,seconds,Device.dwTimeGlobal ^ (u32(p.x*131.f)+u32(p.z*71.f)),flew,hit);
+}
+static bool painter_fire_bottle_thrown(const Fvector& position, float seconds, const Fvector& flew)
+{
+    if (g_dedicated_server || !::Render) return false;
+    return ::Render->PainterFireBottleThrown(position, seconds, Device.dwTimeGlobal ^ (u32(position.x * 131.f) + u32(position.z * 71.f)), flew);
+}
+// Painter fire: burning fuel lands at this place (thermite and the like); the fire spreads from it over what can burn.
+static bool painter_fire_ignite(const Fvector& position, float radius, float seconds)
+{
+    if (g_dedicated_server || !::Render) return false;
+    return ::Render->PainterFireIgnite(position, radius, seconds);
+}
+// Painter fire: this body burns for at least `seconds` from now (call again while it does). True when the renderer draws
+// its fire - the caller then leaves its own flames on the body out.
+static bool painter_fire_body(u16 id, float seconds)
+{
+    if (g_dedicated_server || !::Render) return false;
+    return ::Render->PainterFireBody(id, seconds);
+}
+// Painter fire: how hot the spreading fire is at a place, 0 no fire .. 1 a big one.
+// firesoundspots: the fires being lit now, for painter_fire_sound.script - painter_fire_spots() reads the list and returns
+// how many; painter_fire_spot(i) / painter_fire_spot_size(i) give the i-th fire's place and size (0-based)
+static Fvector painter_spot_pos[32];
+static float painter_spot_size[32];
+static u32 painter_spot_count = 0;
+static u32 painter_fire_spots()
+{
+    painter_spot_count = (g_dedicated_server || !::Render) ? 0 : ::Render->PainterFireSpots(painter_spot_pos, painter_spot_size, 32);
+    return painter_spot_count;
+}
+static Fvector painter_fire_spot(u32 i)
+{
+    Fvector p;
+    if (i < painter_spot_count) p = painter_spot_pos[i]; else p.set(0.f, 0.f, 0.f);
+    return p;
+}
+static float painter_fire_spot_size(u32 i) { return i < painter_spot_count ? painter_spot_size[i] : 0.f; }
+static float painter_fire_heat(const Fvector& position)
+{
+    if (g_dedicated_server || !::Render) return 0.f;
+    return ::Render->PainterFireHeat(position);
+}
+// Painter fire: a body stands or lies in the spreading fire. The body-burn system is told so with the fire's own strength
+// (0..1 for a tick of a quarter second) - as a fire contact, not as a hit: no damage, no hit handling. False when body
+// burning is switched off or this is no body.
+static bool painter_fire_burn_body(u16 id, float power)
+{
+    using namespace painter_burn_source;
+    if (!enabled() || !g_pGameLevel || !OnServer() || Device.dwPrecacheFrame || !std::isfinite(power) || !(power > 0.f)) return false;
+    CObject* target = Level().Objects.net_Find(id);
+    if (!target || target->getDestroy() || !isBody(*target)) return false;
+    Event e;
+    e.cause = Cause::Local;
+    e.lightBurn = 0;
+    e.sourceSerial = nextSerial();
+    e.pulse = e.sourceSerial;
+    e.tick16 = tick16(Device.dwTimeGlobal);
+    e.quanta = 4;
+    e.areaPeriodMs = 250;
+    e.power = power > 1.f ? 1.f : power;
+    e.emitterId = id;
+    confirm(*target, e);
+    return true;
+}
+// Painter fire: a small flame is held to the ground at this place (a match, a lighter): what is there catches if it can
+// burn and is not too wet. False = fire is switched off. Whether it caught shows a moment later (painter_fire_dist).
+static bool painter_fire_light(const Fvector& position)
+{
+    if (g_dedicated_server || !::Render) return false;
+    return ::Render->PainterFireLight(position);
+}
+// Painter fire: how far the nearest burning place of the spreading fire is, within `radius`; -1 = none.
+static float painter_fire_dist(const Fvector& position, float radius)
+{
+    Fvector nearest;
+    if (g_dedicated_server || !::Render || !::Render->PainterFireNear(position, radius, nearest)) return -1.f;
+    return nearest.distance_to(position);
+}
+// Painter fire: that nearest burning place (the position itself when there is none).
+static Fvector painter_fire_near(const Fvector& position, float radius)
+{
+    Fvector nearest = position;
+    if (!g_dedicated_server && ::Render) ::Render->PainterFireNear(position, radius, nearest);
+    return nearest;
+}
+// Painter fire: a mutant takes a place for a danger and runs from it, as from a shot it heard there (the engine's own
+// "heard danger" behaviour: run from the place, then stand scared). False = no living mutant with this number.
+static bool painter_world_fire_enabled() {return (PainterFireMasterStamp()&1u)!=0;}
+static unsigned painter_world_fire_stamp() {return PainterFireMasterStamp();}
+static bool painter_body_burning_enabled() {return (PainterBodyMasterStamp()&1u)!=0;}
+static bool painter_fire_scare(u16 id, const Fvector& place)
+{
+    if(!painter_world_fire_enabled())return false;
+    if (!g_pGameLevel) return false;
+    CBaseMonster* monster = smart_cast<CBaseMonster*>(Level().Objects.net_Find(id));
+    if (!monster || !monster->g_Alive()) return false;
+    monster->SoundMemory.HearSound(nullptr, SOUND_TYPE_WEAPON_SHOOTING, place, 1.f, Device.dwTimeGlobal);
+    return true;
+}
+int painter_sit_log = 0;
+static bool painter_sit_log_on() { return painter_sit_log != 0; }
+static LPCSTR painter_anim_debug(u16 id)
+{
+    static string512 out;
+    out[0] = 0;
+    if (!g_pGameLevel) return out;
+    CAI_Stalker* s = smart_cast<CAI_Stalker*>(Level().Objects.net_Find(id));
+    if (!s || !s->Visual())
+    {
+        xr_strcpy(out, "eng: no stalker");
+        return out;
+    }
+    IKinematics* K = s->Visual()->dcast_PKinematics();
+    const void* const mc = s->animation_movement();
+    LPCSTR root = "?";
+    if (K)
+    {
+        CBoneInstance& r = K->LL_GetBoneInstance(K->LL_GetBoneRoot());
+        root = !r.callback() ? "none" : (mc && r.callback_param() == mc) ? "ctrl" : "other";
+    }
+    CStalkerAnimationManager& a = s->animation();
+    const CStalkerAnimationManager::SCRIPT_ANIMATIONS& q = a.script_animations();
+    CBlend* const b = a.script().blend();
+    const MotionID& playing = a.script().animation();
+    Fvector c;
+    s->Center(c);
+    const bool view = ::Render && !!::Render->ViewBase.testSphere_dirty(c, s->Radius());
+    xr_sprintf(out, "eng: queued=%u q0=%u:%u q0_mc=%d q0_at=%d play=%u:%u blend=%d t=%.2f/%.2f amt=%.2f mc=%d root=%s cb=%d ik=%d view=%d cam=%.0f",
+        u32(q.size()),
+        q.empty() ? 0u : u32(q.front().animation().slot), q.empty() ? 0u : u32(q.front().animation().idx),
+        q.empty() ? 0 : int(q.front().use_movement_controller()), q.empty() ? 0 : int(q.front().has_transform()),
+        playing.valid() ? u32(playing.slot) : 0u, playing.valid() ? u32(playing.idx) : 0u,
+        b ? 1 : 0, b ? b->timeCurrent : 0.f, b ? b->timeTotal : 0.f, b ? b->blendAmount : 0.f,
+        mc ? 1 : 0, root, s->callback(GameObject::eScriptAnimation) ? 1 : 0,
+        s->character_ik_controller() ? 1 : 0, view ? 1 : 0, Device.vCameraPosition.distance_to(s->Position()));
+    return out;
+}
+extern bool painter_voxel_live_bind(u16 id);
+extern bool painter_voxel_live_bind_target(u16 id);
+extern bool painter_voxel_live_unbind(u16 id);
+extern int painter_voxel_live_state(u16 id);
+extern bool painter_fragment_ignore_source(u16 fragment_id, u16 source_id); // bodyjitter: PainterVoxelLive_impl.h
 
 extern ENGINE_API float ps_r2_sun_shafts_min;
 extern ENGINE_API float ps_r2_sun_shafts_value;
@@ -353,6 +581,8 @@ u32 vertex_link(u32 level_vertex_id, int index)
 	}
 	return ai().level_graph().vertex(level_vertex_id)->link(index);
 }
+
+
 
 float high_cover_in_direction(u32 level_vertex_id, const Fvector& direction)
 {
@@ -3435,7 +3665,38 @@ void CLevel::script_register(lua_State* L)
 		];
 
 	module(L, "level")
-		[
+	[
+        def("painter_native_exit_surface_hit", &painter_native_exit_surface_hit),
+        def("painter_native_surface_hit", &painter_native_surface_hit),
+        def("painter_deformation_api_version", &painter_deformation::api_version),
+        def("painter_deformation_settings", &painter_deformation::settings),
+        def("painter_burn_aoe_begin", &painter_burn_source::beginAoe),
+        def("painter_burn_aoe_pulse", &painter_burn_source::aoePulse),
+        def("painter_burn_aoe_attached", &painter_burn_source::aoeAttached),
+        def("painter_fire_bottle", &painter_fire_bottle),
+        def("painter_fire_bottle_thrown", &painter_fire_bottle_thrown),
+        def("painter_fire_bottle_contact", &painter_fire_bottle_contact),
+        def("painter_fire_ignite", &painter_fire_ignite),
+        def("painter_fire_body", &painter_fire_body),
+        def("painter_fire_heat", &painter_fire_heat),
+        def("painter_fire_spots", &painter_fire_spots),
+        def("painter_fire_spot", &painter_fire_spot),
+        def("painter_fire_spot_size", &painter_fire_spot_size),
+        def("painter_fire_burn_body", &painter_fire_burn_body),
+        def("painter_fire_light", &painter_fire_light),
+        def("painter_fire_dist", &painter_fire_dist),
+        def("painter_fire_near", &painter_fire_near),
+        def("painter_fire_scare", &painter_fire_scare),
+        def("painter_sit_log", &painter_sit_log_on),        // sitdiag
+        def("painter_anim_debug", &painter_anim_debug),     // sitdiag
+        def("painter_fire_enabled", &painter_world_fire_enabled),
+        def("painter_fire_master_stamp", &painter_world_fire_stamp),
+        def("painter_body_burn_enabled", &painter_body_burning_enabled),
+        def("painter_voxel_live_bind", &painter_voxel_live_bind),
+        def("painter_voxel_live_bind_target", &painter_voxel_live_bind_target),
+        def("painter_voxel_live_unbind", &painter_voxel_live_unbind),
+        def("painter_voxel_live_state", &painter_voxel_live_state),
+        def("painter_fragment_ignore_source", &painter_fragment_ignore_source), // bodyjitter
 			//Alundaio: Extend level namespace exports
 #ifdef NAMESPACE_LEVEL_EXPORTS
 			def("send", &g_send), //allow the ability to send netpacket to level

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "../../xrCore/ShaderSourceCRC.h"
 #pragma hdrstop
 
 #pragma warning(disable:4995)
@@ -209,9 +210,16 @@ static HRESULT compile_vs(LPCSTR source, LPCSTR name, int skinning, SVS* target)
 		FS.update_path(cname, "$game_shaders$", cname);
 		file = FS.r_open(cname);
 	}
-	u32 const size = file->length();
+	// source edits (configs/painter_source_edits) apply to the installed file
+	const void* source_bytes = file->pointer();
+	u32 size = file->length();
+	{
+		string_path editPath;
+		strconcat(sizeof(editPath), editPath, "shaders\\", ::Render->getShaderPath(), shName, ".vs");
+		painterSourceEdits(editPath, file->pointer(), file->length(), source_bytes, size);
+	}
 	char* const data = (LPSTR)_alloca(size + 1);
-	CopyMemory(data, file->pointer(), size);
+	CopyMemory(data, source_bytes, size);
 	data[size] = 0;
 	FS.r_close(file);
 
@@ -266,9 +274,16 @@ static HRESULT compile_ps(LPCSTR source, LPCSTR name, int skinning, SPS* target)
 	}
 
 	R_ASSERT2(file, cname);
-	u32 const size = file->length();
+	// source edits (configs/painter_source_edits) apply to the installed file
+	const void* source_bytes = file->pointer();
+	u32 size = file->length();
+	{
+		string_path editPath;
+		strconcat(sizeof(editPath), editPath, "shaders\\", ::Render->getShaderPath(), shName, ".ps");
+		painterSourceEdits(editPath, file->pointer(), file->length(), source_bytes, size);
+	}
 	char* const data = (LPSTR)_alloca(size + 1);
-	CopyMemory(data, file->pointer(), size);
+	CopyMemory(data, source_bytes, size);
 	data[size] = 0;
 	FS.r_close(file);
 
@@ -305,6 +320,7 @@ static HRESULT compile_ps(LPCSTR source, LPCSTR name, int skinning, SPS* target)
 	                                (void*&)target);
 }
 
+#include "../xrRender/PainterSoftShader.h"
 SVS* CResourceManager::_CreateVS(LPCSTR _name)
 {
 	PROF_EVENT("CResourceManager::_CreateVS", PROF_CAT(Streaming));
@@ -348,6 +364,13 @@ SVS* CResourceManager::_CreateVS(LPCSTR _name)
 		_vs->source = _name;
 		HRESULT const _hr = compile_vs(_name, name, m_skinning, _vs);
 
+		if (FAILED(_hr) && PainterSoftShaderActive())
+		{
+			Msg("! [painter] runtime material vertex shader refused: %s", name);
+			// smoke v0.7.8 registers a shader only once it compiled, so there is no map entry to drop
+			xr_delete(_vs);
+			return nullptr;
+		}
 		VERIFY(SUCCEEDED(_hr));
 
 		CHECK_OR_EXIT(
@@ -429,6 +452,13 @@ SPS* CResourceManager::_CreatePS(LPCSTR _name)
 		_ps->skinning = Engine.External.GetSkinningMode();
 		HRESULT const _hr = compile_ps(_name, name, _ps->skinning, _ps);
 
+		if (FAILED(_hr) && PainterSoftShaderActive())
+		{
+			Msg("! [painter] runtime material pixel shader refused: %s", name);
+			// smoke v0.7.8 registers a shader only once it compiled, so there is no map entry to drop
+			xr_delete(_ps);
+			return nullptr;
+		}
 		VERIFY(SUCCEEDED(_hr));
 
 		CHECK_OR_EXIT(
@@ -471,7 +501,15 @@ static HRESULT compile_gs(LPCSTR name, int skinning, SGS* target)
 		file = FS.r_open(cname);
 	}
 	R_ASSERT2(file, cname);
-	HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)file->pointer(), file->length(), "main", "gs_4_0",
+	// source edits (configs/painter_source_edits) apply to the installed file
+	const void* gsSource = file->pointer();
+	u32 gsSize = file->length();
+	{
+		string_path editPath;
+		strconcat(sizeof(editPath), editPath, "shaders\\", ::Render->getShaderPath(), name, ".gs");
+		painterSourceEdits(editPath, file->pointer(), file->length(), gsSource, gsSize);
+	}
+	HRESULT const _hr = ::Render->shader_compile(name, (DWORD const*)gsSource, gsSize, "main", "gs_4_0",
 	                                             D3D10_SHADER_PACK_MATRIX_ROW_MAJOR, skinning, (void*&)target);
 	FS.r_close(file);
 	return _hr;
@@ -885,6 +923,17 @@ ref_texture CResourceManager::_CreateTexture(LPCSTR _Name)
 			T->DiagLevelGen = u16(g_tex_level_gen);
 		}
 		T->Preload();
+#ifdef USE_DX11
+        static constexpr char leafPrefix[] = "$user$leafwood\\";
+        if (!strncmp(Name,leafPrefix,sizeof(leafPrefix)-1)) {
+            // Painter fire: the burnt-leaf proxy samples its source texture; it never loads a DDS of its own.
+            const char* sourceName=Name+sizeof(leafPrefix)-1;
+            if (*sourceName && !strstr(sourceName,"$user$")) {
+                T->painterLeafSource._set(_CreateTexture(sourceName)._get());
+                T->bind=xr_make_delegate(T,&CTexture::apply_leaf_wood);
+            }
+        }
+#endif
         const ref_texture result(T); // Own caller result before any worker can complete.
         if (Device.b_is_Ready) QueueTextureLoad(result);
         return result;

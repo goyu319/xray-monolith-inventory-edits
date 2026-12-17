@@ -11286,4 +11286,9 @@
       <Filter>AI\ALife\simulator_base\registries\graph_registry</Filter>
     </CustomBuild>
   </ItemGroup>
+  <!-- PRIVATE P additive display filters. -->
+  <ItemGroup>
+    <Filter Include="Painter AI"><UniqueIdentifier>{0E302A04-469B-522A-88AA-96AC95A5E1C9}</UniqueIdentifier></Filter>
+    <Filter Include="Painter AI\Core"><UniqueIdentifier>{296FA2FA-F767-50F7-A618-108F04203030}</UniqueIdentifier></Filter>
+  </ItemGroup>
 </Project>

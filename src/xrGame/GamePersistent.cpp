@@ -138,6 +138,15 @@ void CGamePersistent::RegisterModel(IRenderVisual* V)
 				if (*(bd.game_mtl_name))
 				{
 					bd.game_mtl_idx = GMLib.GetMaterialIdx(*bd.game_mtl_name);
+					if (bd.game_mtl_idx >= GMLib.CountMaterial())
+					{
+						// QUARK (port): GetMaterialIdx checks the name only in DEBUG; past the list it returned the end
+						// index and GetMaterialByIdx read beyond the material vector (a crash on model load)
+						Msg("! model bone [%s]: game material [%s] not found, default_object used",
+						    bd.name.c_str(), bd.game_mtl_name.c_str());
+						bd.game_mtl_idx = def_idx;
+						continue;
+					}
 					R_ASSERT2(GMLib.GetMaterialByIdx(bd.game_mtl_idx)->Flags.is(SGameMtl::flDynamic),
 					          "Required dynamic game material");
 				}
@@ -573,6 +582,7 @@ void CGamePersistent::game_loaded()
 			VERIFY(NULL == m_intro);
 			m_intro = xr_new<CUISequencer>();
 			m_intro->Start("game_loaded");
+			if (Render) Render->OnPlayableLevel();
 			Msg("intro_start game_loaded");
 			m_intro->m_on_destroy_event.bind(this, &CGamePersistent::update_game_loaded);
 
@@ -593,6 +603,7 @@ void CGamePersistent::game_loaded()
 					m_game_params.m_e_game_type == eGameIDSingle
 				 )
 		{
+			if (Render) Render->OnPlayableLevel();
 			Msg("intro_start game_loaded");
 			CUISequencer::PreloadXml();
 

@@ -41,6 +41,9 @@ public:
 	virtual void ResourcesDeferredUpload() = 0;
 	virtual void ResourcesDeferredUnload() = 0;
 	virtual void ResourcesGetMemoryUsage(u32& m_base, u32& c_base, u32& m_lmaps, u32& c_lmaps) = 0;
+	// GOYU memdiag: loaded texture bytes (64-bit), split into RAM staging and the rest
+	virtual void ResourcesGetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count)
+	{ loaded = staging = 0; loaded_count = staging_count = 0; }
 	virtual void ResourcesDestroyNecessaryTextures() = 0;
 	virtual void ResourcesStoreNecessaryTextures() = 0;
 	virtual void ResourcesDumpMemoryUsage() = 0;

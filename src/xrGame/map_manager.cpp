@@ -160,7 +160,14 @@ CMapLocation* CMapManager::AddRelationLocation(CInventoryOwner* pInvOwner)
 	if (!pEntAlive->g_Alive()) sname = "deadbody_location";
 
 
-	R_ASSERT(!HasMapLocation(sname, pInvOwner->object_id()));
+	// GOYU 2026-12-13: a contact that already has this spot (a script or a
+	// reload put one there first) keeps the one it has instead of asserting.
+	// Seen as a crash on load after death: PDA feel_touch -> NewPdaContact.
+	if (CMapLocation* existing = GetMapLocation(sname, pInvOwner->object_id()))
+	{
+		Msg("~ [MapManager] relation spot '%s' for object %u already exists, reusing it", sname.c_str(), pInvOwner->object_id());
+		return existing;
+	}
 	CMapLocation* l = xr_new<CRelationMapLocation>(sname, pInvOwner->object_id(), pActor->object_id());
 	Locations().push_back(SLocationKey(sname, pInvOwner->object_id()));
 	Locations().back().location = l;

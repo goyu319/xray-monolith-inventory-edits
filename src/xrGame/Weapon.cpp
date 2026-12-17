@@ -9,6 +9,7 @@
 #include "entity_alive.h"
 #include "inventory_item_impl.h"
 #include "inventory.h"
+#include "InventoryContainer.h"
 #include "xrserver_objects_alife_items.h"
 #include "actor.h"
 #include "UIGameCustom.h"
@@ -43,6 +44,7 @@
 #include "script_game_object.h"
 #include "ai/stalker/ai_stalker.h"
 #include "bodycam_camera_stop.h"
+#include "weapon_grip_kinematics.h"
 
 #define WEAPON_REMOVE_TIME		60000
 #define ROTATION_TIME			0.25f
@@ -195,6 +197,40 @@ void CWeapon::Hit(SHit* pHDS)
 	inherited::Hit(pHDS);
 }
 
+// Item frame from two hand bones, built exactly like the stock code: barrel from the grip bone toward the second bone,
+// roll from the grip bone's up axis, or (left-hand mirror frame) from that bone's axes applied to up_local. World space.
+static bool painter_weapon_hand_frame(IKinematics& V, CEntityAlive const& E, u16 const grip, u16 const second,
+									  Fvector const* const up_local, Fmatrix& result)
+{
+	Fmatrix const& mL = V.LL_GetTransform_safed(second);
+	Fmatrix const& mR = V.LL_GetTransform_safed(grip);
+	Fvector D;
+	D.sub(mL.c, mR.c);
+	if (fis_zero(D.magnitude()))
+	{
+		result.set(E.XFORM());
+		result.c.set(mR.c);
+		return true;
+	}
+	D.normalize();
+	Fvector up = mR.j;
+	if (up_local)
+		mR.transform_dir(up, *up_local);
+	Fvector R;
+	R.crossproduct(up, D);
+	Fvector N;
+	N.crossproduct(D, R);
+	// Coincident/collinear grip axes cannot define an item frame. Retain
+	// the last valid frame until the normal inventory handover completes.
+	if (!_valid(N) || fis_zero(N.square_magnitude()))
+		return false;
+	N.normalize();
+	result.set(R, N, D, mR.c);
+	result.mulA_43(E.XFORM());
+	return true;
+}
+
+
 void CWeapon::UpdateXForm()
 {
 	if (Device.dwFrame == dwXF_Frame)
@@ -234,35 +270,23 @@ void CWeapon::UpdateXForm()
 
 	if (boneR == -1) return;
 
-	if ((HandDependence() == hd1Hand) || (GetState() == eReload) || (!E->g_Alive()))
+	bool const grip_only = (HandDependence() == hd1Hand) || (GetState() == eReload) || (!E->g_Alive());
+	if (grip_only)
 		boneL = boneR2;
+
+	// A killing-blow cut can hide the grip before the inventory item is
+	// detached. Hidden transforms are zero-scaled and cannot define a weapon
+	// orientation; keep the last valid item pose until the handover completes.
+	if (!painter_weapon_grip_chain_visible(*V, boneL) ||
+		!painter_weapon_grip_chain_visible(*V, boneR))
+		return;
 
 	V->CalculateBones_Invalidate();
 	// V->CalculateBones(TRUE);
 
-	const Fmatrix mL = V->LL_GetTransform_safed(u16(boneL));
-	const Fmatrix mR = V->LL_GetTransform_safed(u16(boneR));
-	// Calculate
 	Fmatrix mRes;
-	Fvector R, D, N;
-	D.sub(mL.c, mR.c);
-
-	if (fis_zero(D.magnitude()))
-	{
-		mRes.set(E->XFORM());
-		mRes.c.set(mR.c);
-	}
-	else
-	{
-		D.normalize();
-		R.crossproduct(mR.j, D);
-
-		N.crossproduct(D, R);
-		N.normalize();
-
-		mRes.set(R, N, D, mR.c);
-		mRes.mulA_43(E->XFORM());
-	}
+	if (!painter_weapon_hand_frame(*V, *E, u16(boneR), u16(boneL), 0, mRes))
+		return;
 
 	UpdatePosition(mRes);
 }
@@ -2101,6 +2125,24 @@ int CWeapon::GetAmmoCount_forType(shared_str const& ammo_type) const
 		if (pAmmo && (pAmmo->cNameSect() == ammo_type))
 		{
 			res += pAmmo->m_boxCurr;
+			continue;
+		}
+
+		// GOYU: rounds inside a carried Squared Away case count too.
+		// CInventory::Get / GetAny already take ammo out of carried
+		// containers (amp_find_in_containers), so a reload could load from
+		// a case while this count said there was nothing - a shotgun then
+		// refused to start or stopped after the loose shells, and the BM16
+		// picked the one-shell animation. One level, as everywhere else.
+		CInventoryContainer* box = smart_cast<CInventoryContainer*>(*itb);
+		if (!box)
+			continue;
+		for (xr_vector<u16>::const_iterator ci = box->m_items.begin(); box->m_items.end() != ci; ++ci)
+		{
+			CObject* O = Level().Objects.net_Find(*ci);
+			CWeaponAmmo* boxed = O ? smart_cast<CWeaponAmmo*>(O) : NULL;
+			if (boxed && boxed->cNameSect() == ammo_type && boxed->Useful())
+				res += boxed->m_boxCurr;
 		}
 	}
 	return res;
@@ -3829,6 +3871,31 @@ bool CWeapon::RayTransformHud(Fmatrix& matrix)
 	return true;
 }
 
+// GOYU: some HUD models (Kmack rigs: Beretta 1301, USP45 Compact) have the barrel along the fire bone's X axis,
+// while the shot leaves along the bone's Z axis - 90 degrees off, which those weapons hide with aimpos = false (every
+// shot then goes to the screen centre, away from the gun and its laser under Bodycam). goyu_fire_direction in the HUD
+// section names the barrel axis; the shot is turned onto it and fired along the barrel.
+bool CWeapon::GoyuFireDirection(Fvector& dir)
+{
+	const shared_str& sect = HudSection();
+	if (sect != m_goyu_fire_dir_sect)
+	{
+		m_goyu_fire_dir_sect = sect;
+		m_goyu_has_fire_dir = false;
+		if (sect.size() && pSettings->section_exist(sect) && pSettings->line_exist(sect, "goyu_fire_direction"))
+		{
+			Fvector v = pSettings->r_fvector3(sect, "goyu_fire_direction");
+			if (_valid(v) && v.magnitude() > EPS_L)
+			{
+				m_goyu_fire_dir = v.normalize();
+				m_goyu_has_fire_dir = true;
+			}
+		}
+	}
+	dir = m_goyu_fire_dir;
+	return m_goyu_has_fire_dir;
+}
+
 Fmatrix CWeapon::RayTransform()
 {
 	attachable_hud_item* hi = HudItemData();
@@ -3842,6 +3909,32 @@ Fmatrix CWeapon::RayTransform()
 		matrix = Device.hud_frame_to_world(hi->m_item_transform);
 		matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
 		matrix.mulB_43(Fmatrix().translate(measures.m_fire_point_offset));
+
+		// GOYU: turn the shot onto the barrel axis the HUD section names (goyu_fire_direction)
+		Fvector barrel_local;
+		if (GoyuFireDirection(barrel_local))
+		{
+			Fvector k;
+			matrix.transform_dir(k, barrel_local);
+			if (_valid(k) && k.magnitude() > EPS_L)
+			{
+				k.normalize();
+				Fvector up = matrix.j;
+				if (fis_zero(up.magnitude()) || _abs(up.dotproduct(k)) > 0.99f * up.magnitude())
+					up = matrix.k;
+				Fvector i, j;
+				i.crossproduct(up, k);
+				if (!fis_zero(i.magnitude()))
+				{
+					i.normalize();
+					j.crossproduct(k, i);
+					j.normalize();
+					matrix.i = i;
+					matrix.j = j;
+					matrix.k = k;
+				}
+			}
+		}
 	}
 	else
 	{

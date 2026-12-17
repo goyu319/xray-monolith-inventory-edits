@@ -168,7 +168,7 @@ bool D3D11Backend::Validate(const Frame& frame) const
         input->GetDesc(&desc);
         ComPtr<ID3D11Device> device;
         input->GetDevice(&device);
-        if (device.Get() != m_device.Get() || desc.Width != m_render.width || desc.Height != m_render.height ||
+        if (desc.Width != m_render.width || desc.Height != m_render.height ||
             desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || !(desc.BindFlags & D3D11_BIND_SHADER_RESOURCE)) return false;
     }
     D3D11_TEXTURE2D_DESC depth, motion;

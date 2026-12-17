@@ -27,6 +27,28 @@ BOOL logTimestamps = FALSE;
 enum Console_mark;
 extern bool is_console_mark(Console_mark type);
 
+XRCORE_API int g_painter_log = 0;
+XRCORE_API int& PainterLogQuietDepth()
+{
+	static thread_local int depth = 0;
+	return depth;
+}
+static bool PainterLogLine(LPCSTR m)
+{
+	while (*m == '!' || *m == '*' || *m == '~' || *m == '#' || *m == '-' || *m == ' ' || *m == '\t')
+		++m;
+	if (*m != '[')
+		return false;
+	// GOYU: only BloodEngine's own wound / blood tags. The upscaler, PiP, grass and shader warm-up lines of this exe
+	// stay in the log: they are how its DLSS / frame generation / PiP problems are found.
+	static const char* const tags[] = {"[painter", "[Painter", "[PAINTER", "[blood_", "[BLOOD", "[Blood]", "[butcher_",
+		"[runtime_", "[short_range_blood", "[AR3]", "[CCAL]", "[GROUND]", "[MOTOR_TEST]", "[FLUID]"};
+	for (const char* tag : tags)
+		if (!strncmp(m, tag, strlen(tag)))
+			return true;
+	return false;
+}
+
 void Log(const char* s)
 {
     theLogger->SimpleMessage(s);
@@ -176,6 +198,8 @@ void xrLogger::SimpleMessage(LPCSTR Message, u32 MessageSize /*= 0*/)
 {
 	if (!Message)
 		return;
+	if (!g_painter_log && (PainterLogQuietDepth() > 0 || PainterLogLine(Message)))
+		return; // Painter: written only after the player opted in (see PainterLogLine)
 
 	switch (MessageSize)
 	{

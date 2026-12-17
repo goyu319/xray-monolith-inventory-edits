@@ -108,13 +108,19 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
     if (current_time < cache.check_time)
         return cache.result;
 
+    const u16 target_id = entity_alive->ID();
+    const u64 birth = entity_alive->PainterBirthCookie();
     bool result = (m_useful_callback ? m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object()) : true);
+    // GOYU/BloodEngine: Lua can release or replace the target during the call; do not cache through a stale object
+    if (Level().Objects.net_Find(target_id) != entity_alive || entity_alive->PainterBirthCookie() != birth)
+        return false;
 
     // Add id based jitter so that next updates will be spread between frames for different entities
-    int jitter = (entity_alive->ID() % 97 + 1) * (entity_alive->ID() & 1 ? -1 : 1);
+    int jitter = (target_id % 97 + 1) * (target_id & 1 ? -1 : 1);
     u32 next_time = current_time + _max(0, enemy_manager_useful_cache_time + jitter);
-    cache.result = result;
-    cache.check_time = next_time;
+    auto& fresh = m_useful_cache[target_id]; // Lua may have touched the map, so look it up again
+    fresh.result = result;
+    fresh.check_time = next_time;
 
 	return result;
 }

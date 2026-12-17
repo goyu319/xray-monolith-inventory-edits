@@ -610,6 +610,28 @@ void CResourceManager::_GetMemoryUsage(u32& m_base, u32& c_base, u32& m_lmaps, u
 	}
 }
 
+// GOYU memdiag (2026-12-08): the [TexRes] load summary's counts, on demand and 64-bit.
+void CResourceManager::_GetTextureBytes(u64& loaded, u64& staging, u32& loaded_count, u32& staging_count)
+{
+	loaded = staging = 0; loaded_count = staging_count = 0;
+#if defined(USE_DX10) || defined(USE_DX11)
+	xrCriticalSectionGuard guard(creationGuard);
+#endif
+	for (const auto& entry : m_textures)
+	{
+		const CTexture* T = entry.second;
+		if (!T || !T->flags.bLoaded)
+			continue;
+#if defined(USE_DX10) || defined(USE_DX11)
+		const u64 bytes = T->TrueBytes ? T->TrueBytes : T->flags.MemoryUsage;
+		if (T->flags.bLoadedAsStaging) { staging += bytes; ++staging_count; continue; }
+#else
+		const u64 bytes = T->flags.MemoryUsage;
+#endif
+		loaded += bytes; ++loaded_count;
+	}
+}
+
 void CResourceManager::_DumpMemoryUsage()
 {
 	xr_multimap<u32, std::pair<u32, shared_str>> mtex;
@@ -641,6 +663,47 @@ void CResourceManager::Evict()
 #if !defined(USE_DX10) && !defined(USE_DX11)
 	CHK_DX(HW.pDevice->EvictManagedResources());
 #endif	//	USE_DX10
+}
+
+// GOYU 2026-12-12: every texture a level names is loaded into system RAM (staging) and only goes to the GPU when
+// it is first drawn. After a load that was ~6,500 textures and 14-15 GB of RAM (l03_agroprom, k00_marsh), and the
+// batched pass above (r__tex_evict_batch_size per r__tex_evict_interval frames) took minutes to get round them,
+// so the game paged (private 40 GB, working set 3-4 GB) and stuttered. This sweeps the whole map every 60 frames
+// but only drops staging textures not drawn for r__tex_staging_age_frames; a later draw reloads one on a worker,
+// as for EvictStalledTextures.
+void CResourceManager::EvictIdleStaging()
+{
+#if defined(USE_DX11)
+	if (!ps_r__tex_evict_enabled || ps_r__tex_staging_age_frames <= 0 || !RDEVICE.b_is_Ready)
+		return;
+	const u32 cur_frame = RDEVICE.dwFrame;
+	const u32 max_age = (u32)ps_r__tex_staging_age_frames;
+	u32 released = 0;
+	u64 released_bytes = 0;
+
+	creationGuard.Enter();
+	for (map_Texture::iterator I = m_textures.begin(); I != m_textures.end(); ++I)
+	{
+		CTexture* tex = I->second;
+		if (!tex->flags.bLoaded || !tex->flags.bLoadedAsStaging || tex->flags.bUser || tex->bNoEvict)
+			continue;
+		LPCSTR name = I->first;
+		if (strncmp(name, "ui\\", 3) == 0 || strncmp(name, "ui/", 3) == 0)
+			continue;
+		if (tex->cName.size() && (strstr(tex->cName.c_str(), "$user$") || strstr(tex->cName.c_str(), "$null")))
+			continue;
+		if (cur_frame - tex->dwLoadedFrame < max_age || cur_frame - tex->dwLastUsedFrame < max_age)
+			continue;
+		++released;
+		released_bytes += tex->TrueBytes ? tex->TrueBytes : tex->flags.MemoryUsage;
+		tex->Unload();
+	}
+	creationGuard.Leave();
+
+	if (released)
+		Msg("* [TexEvict] released %u idle staging textures (%llu MB of RAM, full sweep)", released,
+			released_bytes / (1024ull * 1024ull));
+#endif
 }
 
 void CResourceManager::EvictStalledTextures() {
@@ -679,6 +742,8 @@ void CResourceManager::EvictStalledTextures() {
       I = m_textures.begin();
   }
 
+  u32 goyu_staging_evicted = 0;
+  u64 goyu_staging_bytes = 0;
   u32 scanned = 0;
   for (; I != m_textures.end() && scanned < batch_size; ++I, ++scanned) {
     CTexture *tex = I->second;
@@ -714,7 +779,13 @@ void CResourceManager::EvictStalledTextures() {
 #endif // DEBUG
       continue;
     }
-    if (tex->dwReference.load(std::memory_order_relaxed) > 1) {
+    // GOYU (2026-12-08): a staging texture (system RAM, never drawn since it loaded) may go even while a
+    // shader still names it: Unload() points its bind at apply_load, so a later draw reloads it on a
+    // worker (one frame without it under r__tex_nowait). Items in bags, NPC gear never seen and the
+    // like held 12 GB of RAM in the Great Swamp (5,500 textures), which paged the game to 3 fps.
+    const bool idle_staging = tex->flags.bLoadedAsStaging &&
+        cur_frame - tex->dwLoadedFrame >= max_age && cur_frame - tex->dwLastUsedFrame >= max_age;
+    if (!idle_staging && tex->dwReference.load(std::memory_order_relaxed) > 1) {
 #ifdef DEBUG
       u32 refs = tex->dwReference.load(std::memory_order_relaxed);
       if (refs > 2)
@@ -733,6 +804,10 @@ void CResourceManager::EvictStalledTextures() {
 #ifdef DEBUG
     evicted_kb += tex->flags.MemoryUsage / 1024;
 #endif // DEBUG
+    if (idle_staging) {
+      ++goyu_staging_evicted;
+      goyu_staging_bytes += tex->TrueBytes ? tex->TrueBytes : tex->flags.MemoryUsage;
+    }
     tex->Unload();
 #ifdef DEBUG
     evicted++;
@@ -742,6 +817,10 @@ void CResourceManager::EvictStalledTextures() {
   s_evict_cursor = (I != m_textures.end()) ? xr_string(I->first) : xr_string();
 
   creationGuard.Leave();
+
+  if (goyu_staging_evicted)
+    Msg("* [TexEvict] released %u idle staging textures (%llu MB of RAM)", goyu_staging_evicted,
+        goyu_staging_bytes / (1024ull * 1024ull));
 
 #ifdef DEBUG
   Msg("* [TexEvict] frame=%u total=%u scanned=%u evicted=%u skip_user=%u "

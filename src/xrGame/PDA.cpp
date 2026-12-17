@@ -968,7 +968,9 @@ void CPda::feel_touch_new(CObject* O)
 	if (CInventoryOwner* pNewContactInvOwner = smart_cast<CInventoryOwner*>(O))
 	{
 		CInventoryOwner* pOwner = smart_cast<CInventoryOwner*>(H_Parent());
-		VERIFY(pOwner);
+		// GOYU 2026-12-13: a PDA can sit inside a carried container (Squared Away), whose
+		// parent is the container and not an inventory owner. VERIFY is empty in release.
+		if (!pOwner) return;
 		pOwner->NewPdaContact(pNewContactInvOwner);
 	}
 }
@@ -979,7 +981,8 @@ void CPda::feel_touch_delete(CObject* O)
 	if (CInventoryOwner* pLostContactInvOwner = smart_cast<CInventoryOwner*>(O))
 	{
 		CInventoryOwner* pOwner = smart_cast<CInventoryOwner*>(H_Parent());
-		VERIFY(pOwner);
+		// GOYU 2026-12-13: see feel_touch_new (l05_bar, read at 0x0 while talking to a trader).
+		if (!pOwner) return;
 		pOwner->LostPdaContact(pLostContactInvOwner);
 	}
 }

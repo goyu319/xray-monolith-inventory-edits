@@ -3,6 +3,9 @@
 
 #include "ModelPool.h"
 #include "../../xrCore/perf_slow_event.h"
+#include "ParticleVisualRegistry.h"
+#include "SkeletonRuntimeGeometry.h"
+#include "PainterBloodOwner.h"
 
 // The spawn prefetch thread creates and releases models while the main thread does the same. These two
 // flags describe the call in progress, so each thread needs its own; and the pool, the registry and the
@@ -15,6 +18,7 @@ static thread_local BOOL t_allow_children_duplicate = TRUE;
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/fmesh.h"
 #include "../../xrCore/spawn_cost.h"
+#include "../../xrEngine/PainterQuitWatch.h" // quitfix: teardown stage names
 #include "fhierrarhyvisual.h"
 #include "SkeletonAnimated.h"
 #include "fvisual.h"
@@ -415,6 +419,21 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 
 void CModelPool::Destroy()
 {
+    // Resident donors are registered instances too. Restore borrowers first,
+    // before pointer-ordered registry teardown can destroy their donors.
+    for (;;)
+    {
+        CKinematics* borrower = nullptr;
+        for (const auto& entry : Registry)
+        {
+            auto* k = fast_dynamic_cast<CKinematics*>(entry.first);
+            if (k && k->HasGeometryVariant()) { borrower = k; break; }
+        }
+        if (!borrower) break;
+        // Restart the scan: returning a donor may change pool/registry state.
+        borrower->LL_ClearGeometryVariant();
+    }
+
 	// Pool
 	Pool.clear();
 
@@ -457,7 +476,16 @@ CModelPool::CModelPool()
 
 CModelPool::~CModelPool()
 {
+	// Off-thread publication stages own only unbound buffers; stop their worker
+	// (queued stages are canceled) before the device and models go away.
+	PainterQuitWatch::stage("render_workers"); // the publish worker and the blood bake worker are joined here
+	RuntimeGeometryStageShutdown();
+	PainterQuitWatch::stage("models");
 	Destroy();
+	CollectRuntimeGeometryRetired(true);
+#ifdef USE_DX11
+    PainterBloodFinalOwnerDrain(); // models released late projection/packet references after worker join
+#endif
 	xr_delete(g_pMotionsContainer);
 }
 
@@ -648,6 +676,7 @@ void CModelPool::Delete(dxRender_Visual* &V, BOOL bDiscard)
 
 void CModelPool::DeleteQueue()
 {
+	CollectRuntimeGeometryRetired(false);
 	xr_vector<dxRender_Visual*> queued;
 	{
 		xrCriticalSectionGuard pool_guard(&PoolLock);
@@ -659,15 +688,35 @@ void CModelPool::DeleteQueue()
 
 void CModelPool::DeleteQueuedDeffer()
 {
-	xrCriticalSectionGuard guard(&deffered_del_lock);
-
-    for (dxRender_Visual* Vis : ModelsToDeleteDeffer)
-    {
-        if (Vis)
-            DeleteInternal(Vis);
-    }	
-
-	ModelsToDeleteDeffer.clear();
+	CollectRuntimeGeometryRetired(false);
+	// GOYU 2026-12-12: deleting a particle group queues its children here (~CParticleGroup -> SItem::Clear ->
+	// model_Delete_Deffered). Walking ModelsToDeleteDeffer while that push_back grew it read freed memory
+	// (crash in DeleteInternal, V->Depart on 0x2492..., k02 after load). Take the queue out first, delete
+	// outside the lock, and repeat for what those deletes queued.
+	for (u32 round = 0; round < 16; ++round)
+	{
+		xr_vector<dxRender_Visual*> batch;
+		{
+			xrCriticalSectionGuard guard(&deffered_del_lock);
+			batch.swap(ModelsToDeleteDeffer);
+		}
+		if (batch.empty())
+			break;
+		for (dxRender_Visual* Vis : batch)
+		{
+			if (!Vis)
+				continue;
+			// Only particle children come through this queue; one already freed is skipped, not touched.
+			if (!particle_visual_registry::tracked(Vis))
+			{
+				static u32 skipped = 0;
+				if (++skipped <= 20 || !(skipped % 1000))
+					Msg("! [ModelPool] deferred delete skipped a visual that is already gone (%p, %u so far)", Vis, skipped);
+				continue;
+			}
+			DeleteInternal(Vis);
+		}
+	}
 }
 
 void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)

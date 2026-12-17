@@ -1,6 +1,7 @@
 #ifndef PH_GEOMETRY_OWNER_H
 #define PH_GEOMETRY_OWNER_H
 #include "Geometry.h"
+#include <vector>
 #include "../xrEngine/gamemtllib.h"
 
 DEFINE_VECTOR(CODEGeom*, GEOM_STORAGE, GEOM_I)
@@ -26,6 +27,8 @@ protected:
 public:
 	///
 	void add_Sphere(const Fsphere& V); //aux
+    bool try_append_Spheres_prebuild(const std::vector<Fsphere>&,u16 bone,const Flags16&);
+    bool try_append_Boxes_prebuild(const std::vector<Fobb>&,u16 bone,const Flags16&);
 	void add_Box(const Fobb& V); //aux
 	void add_Cylinder(const Fcylinder& V); //aux
 	void add_Shape(const SBoneShape& shape); //aux
@@ -57,7 +60,7 @@ public:
 		void						dbg_draw								( float scale, u32 color, Flags32 flags )const;
 #endif
 	void SetMaterial(u16 m);
-	void SetMaterial(LPCSTR m); //aux
+	void SetMaterial(LPCSTR m); //aux (defined in PHGeometryOwner.cpp: GMLibrary() lives in xrPhysics stdafx)
 	IC CODEGeom* Geom(u16 num)
 	{
 		R_ASSERT2(num<m_geoms.size(), "out of range");

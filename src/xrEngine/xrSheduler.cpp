@@ -23,6 +23,56 @@ static void describe_sheduled(const void* object, char* output, size_t capacity)
 		_snprintf_s(output, capacity, _TRUNCATE, "%s", name);
 }
 
+// GOYU 2026-12-13: every live ISheduled (ctor adds, dtor removes), and the description each one had
+// when it last registered. ProcessStep drops a queued entry whose object is no longer alive instead
+// of calling through it, and logs what it was. l05_bar crashed at the shedule_Needed() call on a dead
+// entry even with mt_scheduler 0, and no duplicate registration was seen.
+#include <mutex>
+#include <unordered_set>
+#include <unordered_map>
+#include <string>
+namespace
+{
+	std::mutex& live_lock() { static std::mutex* m = new std::mutex; return *m; }
+	std::unordered_set<const ISheduled*>& live_set() { static auto* s = new std::unordered_set<const ISheduled*>; return *s; }
+	std::unordered_map<const ISheduled*, std::string>& live_names() { static auto* m = new std::unordered_map<const ISheduled*, std::string>; return *m; }
+}
+void SheduledLive_Add(const ISheduled* o)
+{
+	std::lock_guard<std::mutex> g(live_lock());
+	live_set().insert(o);
+}
+void SheduledLive_Remove(const ISheduled* o)
+{
+	std::lock_guard<std::mutex> g(live_lock());
+	live_set().erase(o);
+}
+static bool SheduledLive_Has(const ISheduled* o)
+{
+	std::lock_guard<std::mutex> g(live_lock());
+	return live_set().count(o) != 0;
+}
+static void SheduledLive_Name(const ISheduled* o)
+{
+	char text[160];
+	text[0] = 0;
+	describe_sheduled(o, text, sizeof(text));
+	std::lock_guard<std::mutex> g(live_lock());
+	live_names()[o] = text;
+}
+static void SheduledLive_ReportDead(const ISheduled* o, const char* where)
+{
+	std::string name;
+	{
+		std::lock_guard<std::mutex> g(live_lock());
+		auto it = live_names().find(o);
+		if (it != live_names().end())
+			name = it->second;
+	}
+	Msg("! [Sheduler] dropped a queued entry whose object is gone (%s): %p, last registered as '%s'",
+		where, (const void*)o, name.empty() ? "?" : name.c_str());
+}
+
 // True on the thread running ProcessStep while it is inside an object's shedule_Update
 static thread_local bool s_in_shedule_step = false;
 
@@ -130,23 +180,35 @@ bool CSheduler::internal_Unregister(ISheduled* O, BOOL RT, bool warn_on_not_foun
 {
 	//the object may be already dead
 	//VERIFY (!O->shedule.b_locked) ;
+	// GOYU 2026-12-13: remove EVERY entry for O, not just the first. An object that ended up
+	// in the queue twice kept its second entry after it was freed, and ProcessStep then called
+	// shedule_Needed() through a dead pointer (l05_bar, read at 0x20, xrSheduler.cpp:372).
+	// Duplicates are logged so the double registration can be traced.
 	if (RT)
 	{
-		for (u32 i = 0; i < ItemsRT.size(); i++)
+		u32 found = 0;
+		for (u32 i = 0; i < ItemsRT.size(); )
 		{
 			if (ItemsRT[i].Object == O)
 			{
 				ItemsRT.erase(ItemsRT.begin() + i);
-				return (true);
+				++found;
 			}
+			else
+				++i;
 		}
+		if (found > 1)
+			Msg("! [Sheduler] RT object %p was queued %u times; all entries removed", (void*)O, found);
+		if (found)
+			return (true);
 	}
 	else
 	{
+		u32 found = 0;
 		if (m_current_step_obj == O)
 		{
 			m_current_step_obj = NULL;
-			return true;
+			++found;
 		}
 
 		xrSRWLockGuard g(ItemsLock);
@@ -155,9 +217,13 @@ bool CSheduler::internal_Unregister(ISheduled* O, BOOL RT, bool warn_on_not_foun
 			if (Items[i].Object == O)
 			{
 				Items[i].Object = NULL;
-				return (true);
+				++found;
 			}
 		}
+		if (found > 1)
+			Msg("! [Sheduler] object %p was queued %u times; all entries removed", (void*)O, found);
+		if (found)
+			return (true);
 	}
 
 #ifdef DEBUG
@@ -248,6 +314,7 @@ void CSheduler::Register(ISheduled* A, BOOL RT)
 #ifdef DEBUG
 	VERIFY(!Registered(A));
 #endif
+	SheduledLive_Name(A);
 	ItemReg R;
 	R.OP = TRUE;
 	R.RT = RT;
@@ -369,6 +436,11 @@ void CSheduler::ProcessStep()
 
 			// Add item to batch
 			Item& T = Top();
+			if (T.Object && !SheduledLive_Has(T.Object))
+			{
+				SheduledLive_ReportDead(T.Object, "queue");
+				T.Object = NULL;
+			}
 			if (T.Object && T.Object->shedule_Needed())
 			{
 				ItemsBatch.push_back(std::move(T));
@@ -404,6 +476,12 @@ void CSheduler::ProcessStep()
 			Item& T = ItemsBatch[i];
 			if (!T.Object)
 				continue;
+			if (!SheduledLive_Has(T.Object))
+			{
+				SheduledLive_ReportDead(T.Object, "batch");
+				T.Object = NULL;
+				continue;
+			}
 			m_current_step_obj = T.Object;
 
 			// Update

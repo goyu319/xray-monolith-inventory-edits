@@ -1318,6 +1318,7 @@ public:
 	}
 };
 
+extern float ps_rain_indoor_volume; // Rain.cpp
 ENGINE_API float psHUD_FOV_def = 0.45f;
 ENGINE_API float psHUD_FOV = psHUD_FOV_def;
 ENGINE_API float psCamAttachedFOV = 83.f;
@@ -1460,6 +1461,10 @@ void CCC_Register()
 	// Render device states
 	CMD4(CCC_Integer, "r__supersample", &ps_r__Supersample, 1, 4);
 
+	// Painter (voxel wound) scheduling, see device.h
+	CMD4(CCC_Integer, "painter_thread_priority", &painter_thread_priority, 0, 1);
+	CMD4(CCC_Integer, "painter_publish_drains", &painter_publish_drains, 1, 3);
+
     CMD4(CCC_Integer, "r_wallmarks_static", &r_wallmarks_static, 0, 1);
     CMD4(CCC_Integer, "r_wallmarks_dynamic", &r_wallmarks_dynamic, 0, 1);
     CMD4(CCC_Float, "r_wallmarks_ssa_k", &r_wallmarks_ssa_k, 0.25f, 10.f);
@@ -1509,8 +1514,7 @@ void CCC_Register()
 	// Sound
 	CMD2(CCC_Float, "snd_volume_eff", &psSoundVEffects);
 	CMD2(CCC_Float, "snd_volume_music", &psSoundVMusic);
-	CMD4(CCC_Integer, "snd_direct_stereo", &psSoundDirectStereo, 0, 1);
-	CMD4(CCC_Float, "snd_gain_limit", &psSoundGainLimit, 1.f, 4.f);
+	CMD4(CCC_Float, "snd_rain_indoor_volume", &ps_rain_indoor_volume, 0.f, 1.f);
 	CMD1(CCC_SND_Restart, "snd_restart");
 	CMD3(CCC_Mask, "snd_acceleration", &psSoundFlags, ss_Hardware);
 	CMD3(CCC_Mask, "snd_efx", &psSoundFlags, ss_EFX);
@@ -1611,9 +1615,7 @@ void CCC_Register()
 	CMD1(CCC_ProfCaptureStop, "prof_capture_stop");
 	CMD1(CCC_ProfCaptureToggle, "prof_capture");
 
-	// 2000, not 500: with frame generation the cap counts displayed frames, so DLSS 4x
-	// at 500 left only 125 rendered frames.
-	CMD4(CCC_Integer, "r__framelimit", &ps_framelimiter, 0, 2000);
+	CMD4(CCC_Integer, "r__framelimit", &ps_framelimiter, 0, 500);
 	CMD3(CCC_Mask, "rs_refresh_60hz", &psDeviceFlags, rsRefresh60hz);
 	CMD3(CCC_Mask, "dbg_ph_shapes", &psDeviceFlags2, rsDBGDrawPHShapes);
 	CMD3(CCC_Mask, "dbg_ph_bones", &psDeviceFlags2, rsDBGDrawPHBones);

@@ -991,6 +991,7 @@
     <ClInclude Include="..\car_memory.h" />
     <ClInclude Include="..\cdkey_ban_list.h" />
     <ClInclude Include="..\CharacterPhysicsSupport.h" />
+    <ClInclude Include="..\active_ragdoll_controller.h" />
     <ClInclude Include="..\character_community.h" />
     <ClInclude Include="..\character_hit_animations.h" />
     <ClInclude Include="..\character_hit_animations_params.h" />
@@ -1251,6 +1252,7 @@
     <ClInclude Include="..\interactive_motion.h" />
     <ClInclude Include="..\Inventory.h" />
     <ClInclude Include="..\InventoryBox.h" />
+    <ClInclude Include="..\InventoryContainer.h" />
     <ClInclude Include="..\InventoryOwner.h" />
     <ClInclude Include="..\inventory_item.h" />
     <ClInclude Include="..\inventory_item_impl.h" />
@@ -2709,6 +2711,7 @@
     <ClCompile Include="..\car_memory.cpp" />
     <ClCompile Include="..\cdkey_ban_list.cpp" />
     <ClCompile Include="..\CharacterPhysicsSupport.cpp" />
+    <ClCompile Include="..\active_ragdoll_controller.cpp" />
     <ClCompile Include="..\character_community.cpp" />
     <ClCompile Include="..\character_hit_animations.cpp" />
     <ClCompile Include="..\character_rank.cpp" />
@@ -3040,6 +3043,10 @@
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
     </ClCompile>
     <ClCompile Include="..\InventoryBox_script.cpp">
+      <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
+    </ClCompile>
+    <ClCompile Include="..\InventoryContainer.cpp">
       <PrecompiledHeaderFile>pch_script.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)$(ProjectName)_script.pch</PrecompiledHeaderOutputFile>
     </ClCompile>

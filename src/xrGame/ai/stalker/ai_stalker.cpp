@@ -1062,6 +1062,7 @@ void CAI_Stalker::UpdateCL()
 
 			{
 				m_pPhysics_support->in_UpdateCL();
+				m_pPhysics_support->UpdatePainterAliveReference();
 			}
 
 			if (g_Alive())
@@ -1799,3 +1800,5 @@ bool CAI_Stalker::use_HolderEx(CHolderCustom *object)
 	return true;
 }
 #endif
+
+

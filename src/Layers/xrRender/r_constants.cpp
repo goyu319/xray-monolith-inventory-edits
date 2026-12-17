@@ -245,6 +245,7 @@ void R_constant_table::merge(R_constant_table* T)
 			C->return_type = src->return_type;
 			C->components = src->components;
 			C->used = src->used;
+			C->unusedInAllStages = src->unusedInAllStages;
 			table_tmp.push_back(C);
 		}
 		else
@@ -267,6 +268,7 @@ void R_constant_table::merge(R_constant_table* T)
 			        "Can't have samplers or textures with the same name for PS, VS and GS.");
 			C->destination |= src->destination;
 			C->used |= src->used;
+			C->unusedInAllStages &= src->unusedInAllStages;
 			VERIFY(C->type == src->type);
 			R_constant_load& sL = src->get_load(src->destination);
 			R_constant_load& dL = C->get_load(src->destination);

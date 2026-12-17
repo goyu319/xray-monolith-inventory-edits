@@ -265,11 +265,7 @@ wrapping the class around HUD_SOUND_COLLECTION and tagging them with the same al
 sndShot is played, it will play all the sound items with the same alias.
 */
 //----------------------------------------------------------
-HUD_SOUND_COLLECTION_LAYERED::~HUD_SOUND_COLLECTION_LAYERED()
-{
-	// clear() runs each collection's destructor once; calling it here too released m_alias twice
-	m_sound_items.clear();
-}
+HUD_SOUND_COLLECTION_LAYERED::~HUD_SOUND_COLLECTION_LAYERED() = default;
 
 void HUD_SOUND_COLLECTION_LAYERED::StopAllSounds()
 {

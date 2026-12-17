@@ -41,6 +41,7 @@ public:
 	// the game object id a draw of this renderable belongs to, u16(-1) for none
 	virtual u16 renderable_ObjectID() { return u16(-1); }
 
+	virtual bool IsThermalCorpse() { return false; }
 	virtual float GetHotness() { return 0.0; }			//--DSR-- HeatVision
 	virtual float GetTransparency() { return 0.0; }		//--DSR-- HeatVision
 	virtual float GetGlowing() { return 0.0; }			//--DSR-- SilencerOverheat
