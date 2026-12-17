@@ -1,6 +1,6 @@
-name: GOYU-v051-Painter-Build
+name: GOYU-v078-Painter-Build
 
-# GOYU engine: upstream v0.5.1-dev (DLSS 0.71 + DX12 frame generation + bodycam)
+# GOYU engine: smoke v0.7.8-dev (DLSS + DX12 frame generation + Bodycam 0.4.1 + SSS24)
 # with the Squared Away inventory hooks and the GOYU freelook / texture fixes.
 on:
   push:
@@ -109,7 +109,7 @@ jobs:
         foreach ($file in @("bin/AnomalyDX12.exe", "bin/AnomalyDX12.pdb", "bin/tbb12.dll", "bin/tbbmalloc.dll", "bin/phonon.dll", "db/mods/00_modded_exes_gamedata.db0")) {
           if (!(Test-Path -LiteralPath (Join-Path ./package $file) -PathType Leaf)) { throw "Missing required file: $file" }
         }
-        @{ commit = $env:GITHUB_SHA; base = "v0.5.1-dev" } | ConvertTo-Json | Set-Content ./package/build-manifest.json -Encoding utf8
+        @{ commit = $env:GITHUB_SHA; base = "v0.7.8-dev" } | ConvertTo-Json | Set-Content ./package/build-manifest.json -Encoding utf8
     - name: Build date (JST)
       run: |
         $jst = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, "Tokyo Standard Time")
@@ -117,7 +117,7 @@ jobs:
     # Download this artifact for one ZIP with bin/ and db/ at its root.
     - uses: actions/upload-artifact@v4.6.0
       with:
-        name: GOYU-Engine-v051-DX12-DLSS5-SA-POTZ-${{ env.BUILD_DATE }}
+        name: GOYU-Engine-v078-DX12-SA-Painter-${{ env.BUILD_DATE }}
         path: ./package/
         if-no-files-found: error
         retention-days: 14
