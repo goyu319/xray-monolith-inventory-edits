@@ -2336,14 +2336,6 @@ void CRender::shader_compile_options(ShaderCompileOptions& options, int m_skinni
 	xr_strcat(sh_name, c_shader_bus);
 	len += xr_strlen(c_shader_bus);
 
-	const bool painter_use_dx11 = painter_source_mentions(pSrcData, SrcDataLen, "USE_DX11");
-	if (painter_use_dx11)
-	{
-		defines[def_it].Name = "USE_DX11";
-		defines[def_it].Definition = "1";
-		def_it++;
-	}
-
 	sh_name[len] = 0;
 
 	// finish
@@ -2418,6 +2410,22 @@ HRESULT CRender::shader_compile(
 	shader_compile_options(options, skinning);
 	D3D_SHADER_MACRO* const defines = options.defines;
 	LPCSTR const sh_name = options.sh_name;
+	// grass instancing (SSS 24 / Atmospherics) sources test USE_DX11: define it for the sources that mention it
+	// (smoke builds the define list in shader_compile_options, which does not see the source)
+	const bool painter_use_dx11 = painter_source_mentions(pSrcData, SrcDataLen, "USE_DX11");
+	if (painter_use_dx11)
+	{
+		u32 end = 0;
+		while (end < 126 && defines[end].Name)
+			++end;
+		if (end < 126)
+		{
+			defines[end].Name = "USE_DX11";
+			defines[end].Definition = "1";
+			defines[end + 1].Name = 0;
+			defines[end + 1].Definition = 0;
+		}
+	}
 
 	pTarget = shader_compile_target(pFunctionName, pTarget);
 
