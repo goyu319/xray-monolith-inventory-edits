@@ -1565,11 +1565,12 @@ bool CLocatorAPI::read_cached_decal(LPCSTR resolved,std::vector<u8>& output)
 
 bool CLocatorAPI::read_optional_blob(LPCSTR path, LPCSTR name, size_t limit, std::vector<u8>& bytes)
 {
+    // smoke's LocatorAPI: check_for_file copies the index entry under the lock (no file_open_data / archive mapping)
     string_path filename;
-    file_open_data entry;
-    if (!check_for_file(path, name, filename, entry))
+    file desc;
+    if (!check_for_file(path, name, filename, desc))
         return false;
-    if (entry.desc.vfs == 0xffffffff)
+    if (desc.vfs == 0xffffffff)
     {
         std::ifstream input(filename, std::ios::binary | std::ios::ate);
         const std::streamoff length = input.tellg();
@@ -1579,28 +1580,19 @@ bool CLocatorAPI::read_optional_blob(LPCSTR path, LPCSTR name, size_t limit, std
         bytes.resize(static_cast<size_t>(length));
         return bool(input.read(reinterpret_cast<char*>(bytes.data()), length));
     }
-    const size_t length = entry.desc.size_real;
-    const u32 compressed = entry.desc.size_compressed;
-    const u32 offset = entry.desc.ptr;
-    if (!length || length > limit || !compressed || !entry.mapping || !dwAllocGranularity ||
-        offset > entry.archive_size || compressed > entry.archive_size - offset)
+    if (!desc.size_real || desc.size_real > limit || !desc.size_compressed)
         return false;
-    const u32 start = offset - offset % dwAllocGranularity;
-    const size_t prefix = offset - start;
-    std::unique_ptr<const void, decltype(&UnmapViewOfFile)> view(
-        MapViewOfFile(entry.mapping.get(), FILE_MAP_READ, 0, start, prefix + compressed), &UnmapViewOfFile);
-    if (!view)
+    IReader* reader = nullptr;
+    file_from_archive(reader, filename, desc);
+    if (!reader)
         return false;
-    const u8* source = static_cast<const u8*>(view.get()) + prefix;
-    bytes.resize(length);
-    if (length == compressed)
-    {
-        memcpy(bytes.data(), source, length);
-        return true;
-    }
-    lzo_uint decoded = static_cast<lzo_uint>(length);
-    return lzo1x_decompress_safe(source, compressed, bytes.data(), &decoded, nullptr) == LZO_E_OK &&
-        decoded == length;
+    const u8* data = static_cast<const u8*>(reader->pointer());
+    const int length = reader->length();
+    bool ok = data && length > 0 && size_t(length) <= limit;
+    if (ok)
+        bytes.assign(data, data + length);
+    r_close(reader);
+    return ok;
 }
 
 IReader* CLocatorAPI::r_open(LPCSTR path, LPCSTR _fname)
