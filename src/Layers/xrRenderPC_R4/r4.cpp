@@ -1287,6 +1287,63 @@ void CRender::addShaderOption(const char* name, const char* value)
 }
 
 
+static u8 painter_detail_instancing(ID3D11ShaderReflection* reflection)
+{
+	D3D11_SHADER_DESC desc;
+	if (!reflection || FAILED(reflection->GetDesc(&desc)))
+		return 0;
+	for (UINT r = 0; r < desc.BoundResources; ++r)
+	{
+		D3D11_SHADER_INPUT_BIND_DESC bind;
+		if (FAILED(reflection->GetResourceBindingDesc(r, &bind)) || bind.Type != D3D_SIT_STRUCTURED || bind.BindPoint != 0)
+			continue;
+		ID3D11ShaderReflectionConstantBuffer* rows = reflection->GetConstantBufferByName(bind.Name);
+		D3D11_SHADER_BUFFER_DESC rows_desc;
+		if (!rows || FAILED(rows->GetDesc(&rows_desc)) || rows_desc.Type != D3D_CT_RESOURCE_BIND_INFO || rows_desc.Size != 48 ||
+			rows_desc.Variables != 1)
+			return 2;
+		ID3D11ShaderReflectionType* element = rows->GetVariableByIndex(0)->GetType();
+		D3D11_SHADER_TYPE_DESC element_desc;
+		if (!element || FAILED(element->GetDesc(&element_desc)) || element_desc.Class != D3D_SVC_STRUCT || element_desc.Members != 5)
+			return 2;
+		static const UINT offsets[5] = {0, 12, 16, 28, 32}, columns[5] = {3, 1, 3, 1, 4};
+		for (UINT m = 0; m < 5; ++m)
+		{
+			ID3D11ShaderReflectionType* member = element->GetMemberTypeByIndex(m);
+			D3D11_SHADER_TYPE_DESC member_desc;
+			if (!member || FAILED(member->GetDesc(&member_desc)) || member_desc.Type != D3D_SVT_FLOAT ||
+				member_desc.Offset != offsets[m] || member_desc.Rows != 1 || member_desc.Columns != columns[m] || member_desc.Elements)
+				return 2;
+		}
+		for (UINT i = 0; i < desc.InputParameters; ++i)
+		{
+			D3D11_SIGNATURE_PARAMETER_DESC input;
+			if (FAILED(reflection->GetInputParameterDesc(i, &input)))
+				return 2;
+			if (input.SystemValueType != D3D_NAME_UNDEFINED)
+				continue; // SV_InstanceID, SV_VertexID
+			const bool position = !_stricmp(input.SemanticName, "POSITION"), uv = !_stricmp(input.SemanticName, "TEXCOORD");
+			if (!(position || uv) || input.SemanticIndex != 0 || input.ComponentType != D3D_REGISTER_COMPONENT_FLOAT32)
+				return 2;
+		}
+		return 1;
+	}
+	return 0;
+}
+
+// True when the program's own source names 'word' (the grass instancing shaders test USE_DX11 there).
+static bool painter_source_mentions(DWORD const* source, UINT size, LPCSTR word)
+{
+	const char* text = reinterpret_cast<const char*>(source);
+	const UINT length = xr_strlen(word);
+	if (!text || !length || size < length)
+		return false;
+	for (UINT i = 0; i + length <= size; ++i)
+		if (text[i] == word[0] && !memcmp(text + i, word, length))
+			return true;
+	return false;
+}
+
 template <typename T>
 static HRESULT create_shader(
 	LPCSTR const pTarget,
@@ -1425,6 +1482,8 @@ static HRESULT create_shader(
 
 			//	Let constant table parse it's data
 			timedShaderCall(&LoadTimings::parse, [&] { return svs_result->constants.parse(pReflection, RC_dest_vertex); });
+			// grass instancing (SSS 24 / Atmospherics): the grass vertex shaders the detail renderer draws instanced
+			svs_result->detail_instancing = painter_detail_instancing(pReflection);
 			D3D11_SIGNATURE_PARAMETER_DESC d;
 			svs_result->bus_uv_first = SUCCEEDED(pReflection->GetOutputParameterDesc(0, &d)) &&
 				0 == xr_strcmp(d.SemanticName, "TEXCOORD") && d.SemanticIndex == 0 && d.Register == 0 &&
@@ -2277,6 +2336,14 @@ void CRender::shader_compile_options(ShaderCompileOptions& options, int m_skinni
 	xr_strcat(sh_name, c_shader_bus);
 	len += xr_strlen(c_shader_bus);
 
+	const bool painter_use_dx11 = painter_source_mentions(pSrcData, SrcDataLen, "USE_DX11");
+	if (painter_use_dx11)
+	{
+		defines[def_it].Name = "USE_DX11";
+		defines[def_it].Definition = "1";
+		def_it++;
+	}
+
 	sh_name[len] = 0;
 
 	// finish
@@ -2403,6 +2470,8 @@ HRESULT CRender::shader_compile(
         DetailClock elapsed(&LoadTimings::closure);
         PERF_SCOPE("shader_source_validation", name);
         source_crc = getShaderSourceCrc32(pSrcData, SrcDataLen, ::Render->getShaderPath());
+        if (painter_use_dx11)
+            source_crc = crc32("USE_DX11", 8, source_crc);
     }
 
     auto createForRequest = [&](LPCSTR target, DWORD const* code, u32 size, LPCSTR path, void*& destination, bool disasm) -> HRESULT {

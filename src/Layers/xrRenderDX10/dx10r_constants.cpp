@@ -397,6 +397,13 @@ BOOL R_constant_table::parse(void* _desc, u32 destination)
 				D3D_SHADER_BUFFER_DESC painterListed;
 				if (FAILED(pTable->GetDesc(&painterListed)) || !painterListed.Size)
 					continue;
+				if (painterListed.Type == D3D_CT_RESOURCE_BIND_INFO && painterListed.Variables == 1)
+				{
+					D3D_SHADER_TYPE_DESC painterElement;
+					ID3DShaderReflectionType* painterType = pTable->GetVariableByIndex(0)->GetType();
+					if (painterType && SUCCEEDED(painterType->GetDesc(&painterElement)) && painterElement.Class == D3D10_SVC_STRUCT)
+						continue;
+				}
 				//	Encode buffer index into destination
 				u32 updatedDest = destination;
 				updatedDest |= iBuf << dest_to_shift_value(destination); /*((destination&RC_dest_pixel)

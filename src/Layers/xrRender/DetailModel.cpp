@@ -2,6 +2,28 @@
 #pragma hdrstop
 #include "detailmodel.h"
 
+#if defined(USE_DX11)
+#include "../xrRenderDX10/dx10BufferUtils.h"
+
+// Grass instancing (SSS 24 / Atmospherics, Demonized's code): the vertex the instanced grass shaders read
+namespace
+{
+struct vertInstanced
+{
+	Fvector4 pos_frac; // position, height fraction (as the batched vertices carry it)
+	Fvector2 uv;
+};
+static_assert(sizeof(vertInstanced) == 24, "float4 position + float2 uv");
+
+D3DVERTEXELEMENT9 dwDeclInstanced[] =
+{
+	{0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0}, // pos, frac
+	{0, 16, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, // uv
+	D3DDECL_END()
+};
+}
+#endif
+
 CDetail::~CDetail()
 {
 }
@@ -19,7 +41,43 @@ void CDetail::Unload()
 		indices = 0;
 	}
 	shader.destroy();
+#if defined(USE_DX11)
+	hw_Geom.destroy();
+	_RELEASE(hw_IB);
+	_RELEASE(hw_VB);
+	hw_Tried = false;
+#endif
 }
+
+#if defined(USE_DX11)
+// The model's own vertex / index buffers for the instanced grass shaders, made at its first instanced draw
+bool CDetail::hw_LoadInstanced()
+{
+	if (hw_Tried)
+		return hw_VB && hw_IB;
+	hw_Tried = true;
+	if (!vertices || !indices || !number_vertices || !number_indices)
+		return false;
+	xr_vector<vertInstanced> data(number_vertices);
+	const float height = bv_bb.max.y - bv_bb.min.y;
+	for (u32 v = 0; v < number_vertices; v++)
+	{
+		const fvfVertexIn& source = vertices[v];
+		// the height fraction the waving reads, as the batched vertices carry it (P.y / model height)
+		data[v].pos_frac.set(source.P.x, source.P.y, source.P.z, height > 0.f ? source.P.y / height : 0.f);
+		data[v].uv.set(source.u, source.v);
+	}
+	if (FAILED(dx10BufferUtils::CreateVertexBuffer(&hw_VB, data.data(), number_vertices * sizeof(vertInstanced))) ||
+		FAILED(dx10BufferUtils::CreateIndexBuffer(&hw_IB, indices, number_indices * sizeof(u16))))
+	{
+		_RELEASE(hw_IB);
+		_RELEASE(hw_VB);
+		return false;
+	}
+	hw_Geom.create(dwDeclInstanced, hw_VB, hw_IB);
+	return true;
+}
+#endif
 
 void CDetail::transfer(Fmatrix& mXform, fvfVertexOut* vDest, u32 C, u16* iDest, u32 iOffset)
 {

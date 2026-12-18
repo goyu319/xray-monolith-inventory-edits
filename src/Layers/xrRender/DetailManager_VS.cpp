@@ -159,6 +159,7 @@ void CDetailManager::hw_Unload()
 #ifdef USE_DX11
 	hw_InstTypes.clear();
 	hw_InstRelease();
+	hw_SssRelease();
 #endif
 	hw_Geom.destroy();
 	HW.stats_manager.decrement_stats_vb(hw_VB);

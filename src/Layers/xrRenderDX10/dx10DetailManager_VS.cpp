@@ -1966,6 +1966,186 @@ static void cull_Publish(const CDetailManager::CullStats& c, u32& tested, u32& k
 	run_max = _max(run_max, c.run_max);
 }
 
+#ifdef USE_DX11
+namespace
+{
+struct InstanceData
+{
+	Fvector hpb; // rotation with the terrain alignment, heading / pitch / bank
+	float scale; // this frame's faded scale
+	Fvector pos; // blade position
+	float hemi; // hemi + EPS, negative where the sun term is 0.07 or less (the shaders take sun = sign * .25 + .25)
+	Fvector4 exdata; // terrain normal, 1
+};
+static_assert(sizeof(InstanceData) == 48, "the grass instancing shaders read 48-byte rows");
+const u32 sss_row_counts[] = {64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384};
+}
+
+// 0 = batched path; 1 = every pass's vertex shader reads the rows above; 2 = a pass reads rows of another layout, or
+// instanced and batched passes are mixed: not drawn (the batched vertices and constants would not fit it)
+u8 CDetailManager::hw_SssType(const ShaderElement* E)
+{
+	if (!E || E->passes.empty())
+		return 0;
+	u8 any = 0;
+	bool all = true;
+	for (const ref_pass& pass : E->passes)
+	{
+		const u8 kind = pass && pass->vs ? pass->vs->detail_instancing : u8(0);
+		any = _max(any, kind);
+		all = all && kind == 1;
+	}
+	return !any ? 0 : all ? 1 : 2;
+}
+
+// The row buffers, one per size as Demonized's code makes them, at the first instanced draw of a level
+bool CDetailManager::hw_SssLoad()
+{
+	if (hw_SssTried)
+		return !detailBuffer_map.empty();
+	hw_SssTried = true;
+	D3D11_BUFFER_DESC bufferDesc = {};
+	bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+	bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	bufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+	bufferDesc.StructureByteStride = sizeof(InstanceData);
+	D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+	srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+	srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+	for (const u32 rows : sss_row_counts)
+	{
+		bufferDesc.ByteWidth = rows * sizeof(InstanceData);
+		srvDesc.Buffer.FirstElement = 0;
+		srvDesc.Buffer.NumElements = rows;
+		ID3D11Buffer* buffer = nullptr;
+		ID3D11ShaderResourceView* srv = nullptr;
+		if (FAILED(HW.pDevice->CreateBuffer(&bufferDesc, nullptr, &buffer)) ||
+			FAILED(HW.pDevice->CreateShaderResourceView(buffer, &srvDesc, &srv)))
+		{
+			_RELEASE(srv);
+			_RELEASE(buffer);
+			hw_SssRelease();
+			hw_SssTried = true; // not again this level: that grass is not drawn
+			return false;
+		}
+		detailBuffer_map.insert(mk_pair(rows, buffer));
+		detailSRV_map.insert(mk_pair(rows, srv));
+	}
+	return true;
+}
+
+void CDetailManager::hw_SssRelease()
+{
+	for (auto& it : detailSRV_map)
+		_RELEASE(it.second);
+	detailSRV_map.clear();
+	for (auto& it : detailBuffer_map)
+		_RELEASE(it.second);
+	detailBuffer_map.clear();
+	hw_SssTried = false;
+}
+
+// One element pass of one grass type; hw_Render_dump has set the element, material, constants and benders as before
+void CDetailManager::hw_Render_sss(CDetail& Object, xr_vector<SlotItemVec*>& vis, light* L)
+{
+	if (!RImplementation.GMBase.is_sector_visible(RImplementation.pOutdoorSector))
+		return;
+	const bool shadow = RImplementation.phase == CRender::PHASE_SMAP;
+	if (shadow && L && !L->GMLight.is_sector_visible(RImplementation.pOutdoorSector))
+		return;
+	u32 listed = 0;
+	for (SlotItemVec* items : vis)
+		listed += u32(items->size());
+	if (!listed || !hw_SssLoad() || !Object.hw_LoadInstanced())
+		return;
+
+	// the smallest row buffer that holds every listed blade (the largest one draws in parts past 16384)
+	auto chosen = detailBuffer_map.lower_bound(listed);
+	if (chosen == detailBuffer_map.end())
+		--chosen;
+	const u32 capacity = chosen->first;
+	ID3D11Buffer* buffer = chosen->second;
+	ID3D11ShaderResourceView* srv = detailSRV_map.find(capacity)->second;
+
+	// vertex slot 0 holds the rows for these draws; what was bound there (applied first, so the device holds it) is put
+	// back after them, so the device and the backend's texture cache agree again
+	SRVSManager.Apply();
+	ID3D11ShaderResourceView* slot0 = nullptr;
+	HW.pContext->VSGetShaderResources(0, 1, &slot0);
+	RCache.set_Geometry(Object.hw_Geom);
+	SRVSManager.SetVSResource(0, srv);
+
+	const float range_sqr = shadow && L ? _sqr(L->range) : 0.f;
+	auto draw = [&](u32 count)
+	{
+		RCache.RenderInstanced(D3DPT_TRIANGLELIST, 0, Object.number_vertices, 0, Object.number_indices / 3, count);
+		Device.Statistic->RenderDUMP_DT_Count += count;
+		RCache.stat.r.s_details.add(count * Object.number_vertices);
+	};
+
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	InstanceData* rows = SUCCEEDED(HW.pContext->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)) ?
+		static_cast<InstanceData*>(mapped.pData) : nullptr;
+	u32 count = 0;
+	for (auto span = vis.begin(); rows && span != vis.end(); ++span)
+	{
+		for (SlotItem* item : **span)
+		{
+			SlotItem& Instance = *item;
+			if (shadow && L && L->position.distance_to_sqr(Instance.position) >= range_sqr)
+				continue;
+			if (shadow)
+			{
+				// shadow cutoff by fade_distance (Demonized's 2026-12-17 grass shadow change)
+				float shadow_scale = 1.f;
+				if (fade_distance <= -1.f)
+					shadow_scale -= Instance.position.distance_to_xz_sqr(light_position) * 0.005f;
+				else if (Instance.distance > fade_distance)
+					shadow_scale -= (Instance.distance - fade_distance) * 0.005f;
+				if (shadow_scale <= 0.f)
+					continue;
+			}
+
+			// Painter fire: grass on burnt ground shrinks away while it burns and stays away, sooty on the way
+			const float painterBurnt = PainterFire::GrassBurnt(Instance.position);
+			if (painterBurnt >= .97f)
+				continue;
+			const float hemi = (Instance.c_hemi + EPS) * (1.f - .75f * painterBurnt);
+
+			InstanceData& row = rows[count];
+			row.hpb = Instance.hpb;
+			row.scale = Instance.scale_calculated * (1.f - painterBurnt);
+			row.pos = Instance.mRotY.c;
+			row.hemi = Instance.c_sun > 0.07f ? hemi : -hemi;
+			row.exdata.set(Instance.normal.x, Instance.normal.y, Instance.normal.z, 1.f);
+			if (++count == capacity)
+			{
+				HW.pContext->Unmap(buffer, 0);
+				draw(count);
+				count = 0;
+				rows = SUCCEEDED(HW.pContext->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)) ?
+					static_cast<InstanceData*>(mapped.pData) : nullptr;
+				if (!rows)
+					break;
+			}
+		}
+	}
+	if (rows)
+	{
+		HW.pContext->Unmap(buffer, 0);
+		if (count)
+			draw(count);
+	}
+
+	// the batched path draws from the manager's geometry; vertex slot 0 back to what was bound there
+	RCache.set_Geometry(hw_Geom);
+	SRVSManager.SetVSResource(0, slot0);
+	SRVSManager.Apply();
+	_RELEASE(slot0);
+}
+#endif
+
 void CDetailManager::hw_Render(light* L)
 {
 	PROF_EVENT("CDetailManager::hw_Render", PROF_CAT(Rendering));
@@ -2367,6 +2547,14 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 				}
 
 #ifdef USE_DX11
+				// Grass instancing as SSS 24 / Atmospherics ship it: the bound element's vertex shader reads the blades from a
+				// StructuredBuffer at t0 (1 = drawn from the model's own buffers, 2 = another layout: not drawn)
+				if (const u8 sss = hw_SssType(twin ? twin : &*Object.shader->E[lod_id]))
+				{
+					if (sss == 1)
+						hw_Render_sss(Object, vis, L);
+					continue;
+				}
 				if (twin)
 				{
 					if (sector_visible)

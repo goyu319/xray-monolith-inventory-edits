@@ -562,6 +562,9 @@ void CDetailManager::UpdateVisibleM()
 							u32 vis_id = 0;
 							if (ssa > r_ssaCHEAP) vis_id = Item.vis_ID;
 
+#ifdef USE_DX11
+							Item.scale_calculated = scale; // read by the grass instancing rows (SSS 24 / Atmospherics)
+#endif
 							Fmatrix& M = Item.mRotY_calculated;
 							M = Item.mRotY;
 							M._11*=scale; M._21*=scale; M._31*=scale;

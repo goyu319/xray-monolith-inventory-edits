@@ -86,6 +86,11 @@ public:
 		Fvector normal;
 		float alpha;
 		float alpha_target;
+#ifdef USE_DX11
+		// grass instancing (SSS 24 / Atmospherics): the rotation as heading / pitch / bank, and this frame's faded scale
+		Fvector hpb;
+		float scale_calculated;
+#endif
 #if RENDER==R_R1
 		Fvector c_rgb;
 #endif
@@ -422,6 +427,15 @@ public:
 	Fvector4* hw_InstMap(u32 rows);
 	void hw_InstRelease();
 	void hw_Render_instanced(CDetail& Object, xr_vector<SlotItemVec*>& vis, u32 vOffset, u32 iOffset, light* L);
+#endif
+#ifdef USE_DX11
+	xr_map<u32, ID3D11Buffer*> detailBuffer_map;
+	xr_map<u32, ID3D11ShaderResourceView*> detailSRV_map;
+	bool hw_SssTried = false;
+	static u8 hw_SssType(const ShaderElement* E);
+	bool hw_SssLoad();
+	void hw_SssRelease();
+	void hw_Render_sss(CDetail& Object, xr_vector<SlotItemVec*>& vis, light* L);
 #endif
 	void hw_Load();
 	void hw_Load_Geom();
