@@ -302,9 +302,6 @@ CLevel::CLevel() :
     prefetched_models = xr_new<models_set>();
     auto events = new spawn_and_prefetch_events({ spawn_events, spawn_events_data, prefetch_events, prefetched_models, &closeSignal, &prefetch_lock });
     createPrefetchThreadSignal();
-    if (!prefetch_thread_done)
-        prefetch_thread_done = CreateEvent(nullptr, TRUE, FALSE, nullptr);
-    ResetEvent(prefetch_thread_done);
     // Preserve native thread initialization, but retain a genuine join handle.
     Debug._initialize(false);
     auto entry=[](void* context)->unsigned {
