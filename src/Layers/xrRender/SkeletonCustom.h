@@ -332,18 +332,6 @@ protected:
 	xr_vector<IRenderVisual*> m_geometry_original_invisible;
 	dxRender_Visual* m_geometry_original_lod = nullptr;
 
-	// Instance-owned render geometry. Shared source CBoneData stays untouched.
-	CKinematics* m_geometry_donor = nullptr;
-	struct RuntimeGeometryPacket* m_runtime_geometry = nullptr;
-	struct RuntimeGeometryPrepared* m_prepared_runtime_geometry = nullptr;
-	u64 m_render_geometry_generation = 0;
-    u64 m_flight_detail_swaps = 0;
-    bool m_flight_first_draw = false;
-    std::shared_ptr<const painter_skin_proxy::Source> m_original_skin_proxy_source;
-	xr_vector<IRenderVisual*> m_geometry_original_children;
-	xr_vector<IRenderVisual*> m_geometry_original_invisible;
-	dxRender_Visual* m_geometry_original_lod = nullptr;
-
 	// Globals
 	CInifile* pUserData;
 	CBoneInstance* bone_instances; // bone instances
