@@ -295,7 +295,7 @@ inline bool ready(){
     IReader* file=FS.r_open(name);if(!file)return false;
     SCS* sh=xr_new<SCS>();sh->sh=nullptr;
     const HRESULT hr=::Render->shader_compile("painter_burn_bake",(DWORD const*)file->pointer(),file->length(),"main","cs_5_0",
-        D3D10_SHADER_PACK_MATRIX_ROW_MAJOR,(void*&)sh);
+        D3D10_SHADER_PACK_MATRIX_ROW_MAJOR,0,(void*&)sh);
     FS.r_close(file);
     if(FAILED(hr)||!sh->sh){Msg("! [painter_burn] painter_burn_bake.cs did not compile: burnt bodies are drawn without the baked recession");return false;}
     p.cs=sh;p.table=DEV->_CreateConstantTable(sh->constants);
