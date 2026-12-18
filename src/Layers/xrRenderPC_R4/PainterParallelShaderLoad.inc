@@ -52,7 +52,7 @@ static void request(const char* stem,const char* stage,int skin,int sample) {
     Engine.External.SetSkinningMode(skin); ::Render->m_MSAASample=sample;
     void* unused=nullptr;
     ::Render->shader_compile(resource.c_str(),reinterpret_cast<const DWORD*>(root.data()),bytes,
-        entry.c_str(),target.c_str(),D3D10_SHADER_PACK_MATRIX_ROW_MAJOR,unused);
+        entry.c_str(),target.c_str(),D3D10_SHADER_PACK_MATRIX_ROW_MAJOR,skin,unused);
 }
 static bool publish(const painter_compile_batch::Job& j) {
     if (FAILED(j.status) || !j.code) return false;

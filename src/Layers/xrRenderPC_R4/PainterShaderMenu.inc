@@ -50,7 +50,7 @@ static std::string currentProfile() {
     std::string key;profileProbe=&key;
     struct Reset {~Reset(){profileProbe=nullptr;}} reset;
     void* output=nullptr;DWORD empty=0;
-    ::Render->shader_compile("painter_settings_probe",&empty,sizeof(empty),"main","ps_5_0",D3DCOMPILE_PACK_MATRIX_ROW_MAJOR,output);
+    ::Render->shader_compile("painter_settings_probe",&empty,sizeof(empty),"main","ps_5_0",D3DCOMPILE_PACK_MATRIX_ROW_MAJOR,-1,output);
     // Include selection controls outside the native macro vector.
     key.push_back(char(PainterMaskOnlyMode()));key.push_back(char(PainterBurnOn()));
     key.push_back(char(RImplementation.o.advancedpp && ps_r2_ls_flags.test(R2FLAG_DETAIL_BUMP)));
