@@ -65,7 +65,7 @@ smem_value* smem_container::dock(u32 dwCRC, u32 dwLength, void* ptr)
 		new (&result->dwReference) xr_atomic_u32(1);
 		result->dwCRC = dwCRC;
 		result->dwLength = dwLength;
-		result->_align_16 = 0;
+		result->_align_16 = 0; // Interned: reclaimed only by the shared container.
 		CopyMemory(result->value, ptr, dwLength);
 		container.insert(saved_place, result);
 	}

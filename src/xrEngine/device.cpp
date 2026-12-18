@@ -393,7 +393,7 @@ void mt_FreezeThread(void *ptr) {
 void CRenderDevice::ProcessParallelBeforeRender(u32 profile_frame)
 {
 	BloodNativeProfile::Scope bloodDeferred(BloodNativeProfile::Stage::FrameDeferredCallbacks, profile_frame);
-	PROF_EVENT("seqParallelBeforRender");
+	PROF_EVENT("seqParallelBeforRender", PROF_CAT(GameLogic));
 	xrCriticalSectionGuard guard(&seqParallelBeforRenderCS);
 
 	// A callback invoked here can destroy an object that owns a particle

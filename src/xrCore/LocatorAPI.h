@@ -11,8 +11,11 @@
 #include <io.h>
 #pragma warning(pop)
 
+#include <vector>
+#include <array>
 #include "LocatorAPI_defs.h"
 
+namespace painter_decal_io { class Cache; }
 class XRCORE_API CStreamReader;
 
 class XRCORE_API CLocatorAPI
@@ -75,6 +78,7 @@ private:
 	int m_iLockRescan;
 	void check_pathes();
 
+	u32 m_impact_sound_scan_generation=0;
 	files_set m_files;
 	mutable xrSRWLock m_files_lock;
 	// Scoped hold of m_files_lock. With -dbg it asserts if the calling thread
@@ -196,8 +200,14 @@ public:
 	void file_copy(LPCSTR src, LPCSTR dest);
 	void file_rename(LPCSTR src, LPCSTR dest, bool bOwerwrite = true);
 	bool file_replace(LPCSTR src, LPCSTR dest);
+    bool file_replace_atomic(LPCSTR src,LPCSTR dest);
+    void request_decal_read_ahead(LPCSTR names);
+    LPCSTR decal_read_ahead_status();
+    bool read_cached_decal(LPCSTR resolved,std::vector<u8>& output);
+	bool read_optional_blob(LPCSTR path, LPCSTR name, size_t limit, std::vector<u8>& data);
 	int file_length(LPCSTR src);
 
+	bool file_provider_stamp(LPCSTR name, std::array<u32, 7>& stamp);
 	u32 get_file_age(LPCSTR nm);
 	void set_file_age(LPCSTR nm, u32 age);
 
@@ -224,6 +234,8 @@ public:
 	void rescan_pathes();
 	void lock_rescan();
 	void unlock_rescan();
+private:
+    std::unique_ptr<painter_decal_io::Cache> m_decalCache;
 };
 
 extern XRCORE_API CLocatorAPI* xr_FS;

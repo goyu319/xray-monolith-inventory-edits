@@ -78,6 +78,44 @@ template<class Z> struct ZoneNever<Z,decltype(void(Z::never))> {static constexpr
 template<class Z> constexpr bool noZone(){return ZoneNever<typename std::decay<Z>::type>::value;}
 struct AttachStats {std::size_t pieces=0,marked=0,skipped=0,gone=0,islands=0,medium=0,shell=0,padTiles=0;double ms=0,islandMs=0;};
 using PadCache=std::unordered_map<Cell,core::Tile,core::CellHash>; // a tile's clothing padding cells, sampled once per separation
+inline core::Tile paddingTile(const Grid& grid, const Cell& tile, const painter_detail::TissueField& tissue) {
+    core::Tile padding{};
+    if (!tissue.available || !(tissue.pitch > 0)) return padding;
+    const int coord[3] = {tile.x,tile.y,tile.z};
+    const double origin[3] = {grid.origin.x,grid.origin.y,grid.origin.z};
+    int src[3][8];
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int n = 0; n < 8; ++n) {
+            const double center = origin[axis] + (coord[axis]*8+n+.5)*grid.pitch;
+            src[axis][n] = int(std::floor((center-tissue.origin[axis])/tissue.pitch));
+        }
+        if (src[axis][7] < 0 || src[axis][0] >= int(tissue.size[axis])) return padding;
+    }
+    // Uniform source bricks represent all 512 cells with one value.
+    bool singleBrick = true;
+    for (int axis = 0; axis < 3; ++axis) {
+        singleBrick &= src[axis][0] >= 0 && unsigned(src[axis][7]) < tissue.size[axis]
+            && (src[axis][0] >> 3) == (src[axis][7] >> 3);
+    }
+    if (singleBrick) {
+        const auto index = ((std::size_t(src[2][0] >> 3)*tissue.pages[1]+(src[1][0] >> 3))
+            * tissue.pages[0]+(src[0][0] >> 3)) + tissue.headerWords;
+        const auto entry = tissue.page[index];
+        if (entry & tissue.uniformBit) {
+            if (entry & 64u) for (auto& word : padding.removed) word = ~std::uint64_t(0);
+            return padding;
+        }
+    }
+    for (int x = 0; x < 8; ++x) {
+        std::uint64_t bits = 0;
+        for (int y = 0; y < 8; ++y) for (int z = 0; z < 8; ++z) {
+            if (tissue.at(src[0][x],src[1][y],src[2][z]) & 64u)
+                bits |= std::uint64_t(1) << (8*y+z);
+        }
+        padding.removed[x] = bits;
+    }
+    return padding;
+}
 // the cells under piece k's exterior triangles inside a box (one sample a cell pitch; a coverage box's faces are no surface).
 // Asked for only where the outfit has no gear cells: their band holds every triangle's surface (measured on 4 outfits: the triangles
 // added 0 to 19 cells to a medium of 35,000 to 600,000 and no island) and the samples cost more than the whole fill.
@@ -354,10 +392,7 @@ inline void unattached(const Grid&grid,const gfy_connectivity::Topology&volume,c
       const std::size_t ti=(std::size_t(tc.z)*std::size_t(tny)+std::size_t(tc.y))*std::size_t(tnx)+std::size_t(tc.x);if(ti<padF->size()&&(*padF)[ti]&&!padCache.count(tc))need.push_back(tc);}}
     std::sort(need.begin(),need.end(),[](const Cell&a,const Cell&b){return a.x!=b.x?a.x<b.x:(a.y!=b.y?a.y<b.y:a.z<b.z);});need.erase(std::unique(need.begin(),need.end()),need.end());
     std::vector<core::Tile> pts(need.size());
-    lowpoly_pieces::eachBlock(need.size(),8,[&](std::size_t first,std::size_t last,std::size_t){for(std::size_t i=first;i<last;++i){const Cell&tk=need[i];core::Tile pt{};
-      for(int c=0;c<512;++c){const int lx=c>>6,ly=(c>>3)&7,lz=c&7;
-       if(tf->sample(grid.origin.x+(tk.x*8+lx+.5)*grid.pitch,grid.origin.y+(tk.y*8+ly+.5)*grid.pitch,grid.origin.z+(tk.z*8+lz+.5)*grid.pitch)&64u)pt.removed[std::size_t(lx)]|=std::uint64_t(1)<<(ly*8+lz);}
-      pts[i]=pt;}});
+    lowpoly_pieces::eachBlock(need.size(),8,[&](std::size_t first,std::size_t last,std::size_t){for(std::size_t i=first;i<last;++i){pts[i]=paddingTile(grid,need[i],*tf);}});
     for(std::size_t i=0;i<need.size();++i){padCache.emplace(need[i],pts[i]);++st.padTiles;}}
    auto padFind=[&](const Cell&tk)->const core::Tile*{if(!padF||!tf)return nullptr;const auto it=padCache.find(tk);return it==padCache.end()?nullptr:&it->second;};
    // each block's cells to cut, on the workers (each writes its own slot); the marks after, in order
@@ -516,8 +551,7 @@ inline void unattached(const Grid&grid,const gfy_connectivity::Topology&volume,c
     if(gear&&(ti>=gear->tileFlag.size()||gear->tileFlag[ti]))if(const core::Tile*g=gear->tile(tx,ty,tz))tileBits(F,*g,tk,false);
     if(padF&&tf&&ti<padF->size()&&(*padF)[ti]!=0){auto it=padCache.find(tk);
      if(it==padCache.end()){core::Tile pt{};
-      if(!blockRule){for(int c=0;c<512;++c){const int lx=c>>6,ly=(c>>3)&7,lz=c&7; // (blockfine: the model's padding flag, cell by cell)
-        if(tf->sample(grid.origin.x+(tx*8+lx+.5)*grid.pitch,grid.origin.y+(ty*8+ly+.5)*grid.pitch,grid.origin.z+(tz*8+lz+.5)*grid.pitch)&64u)pt.removed[std::size_t(lx)]|=std::uint64_t(1)<<(ly*8+lz);}}
+      if(!blockRule)pt=paddingTile(grid,tk,*tf);
       else for(int q=0;q<8;++q){const int ox=(q&1)*4,oy=((q>>1)&1)*4,oz=(q>>2)*4;
        if(!(tf->sample(grid.origin.x+(tx*8+ox+2)*grid.pitch,grid.origin.y+(ty*8+oy+2)*grid.pitch,grid.origin.z+(tz*8+oz+2)*grid.pitch)&64u))continue;
        std::uint64_t m=0;for(int ly=0;ly<4;++ly)m|=std::uint64_t(0xF)<<((oy+ly)*8+oz);for(int lx=0;lx<4;++lx)pt.removed[std::size_t(ox+lx)]|=m;}
@@ -1419,10 +1453,13 @@ inline std::vector<bound_surface::Piece> build(const gfy_packed::Mesh&published,
   auto&S=ps[k];auto&piece=out[k];piece.volume_component=components[k];auto&mesh=piece.mesh;
   if(!finishDetached){
   unsigned next=originalChildren; // splitfix: appended slots start right after the original children in every piece; numbered above the source's own appended slots, a cut part's pieces left a gap the native packet check refuses (no re-split was ever staged)
-  for(std::size_t c=0;c<children.size();++c){const auto&src=children[c];const auto&list=sel[c].tris.empty()?std::vector<std::uint32_t>():sel[c].tris[k];if(list.empty())continue;
+  for(std::size_t c=0;c<children.size();++c){const auto&src=children[c];if(sel[c].tris.empty())continue;const auto&list=sel[c].tris[k];if(list.empty())continue;
    for(const auto&a:sel[c].anchors[k]){auto [entry,freshA]=piece.constrained_anchors.emplace(a);need(freshA||entry->second==a.second,"head_burst_pieces_frozen_anchor_conflict");}
    gfy_packed::Child child;child.material=0;child.material_source_child=src.material_source_child;child.skin_clip=true;
    if(src.child_index<originalChildren)child.child_index=src.child_index;else{need(next<gfy_packed::max_child_slots,"head_burst_pieces_child_slots");child.child_index=std::uint16_t(next++);}
+   child.indices.reserve(3*list.size());
+   child.original_faces.reserve(list.size());
+   child.vertices.reserve(std::min(src.vertices.size(),list.size()));
    std::vector<std::int32_t> map(src.vertices.size(),-1);const bool faces=src.original_faces.size()*3==src.indices.size();
    // (a triangle marked 0x80000000: the piece cannot pose it - skin weighted to bones it does not hold, a hood vertex on the neck: its
    // corners follow ONE bone of the piece rigidly, the anchorable bone with the most weight on the vertex, else the piece's first)

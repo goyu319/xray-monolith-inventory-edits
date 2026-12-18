@@ -17,6 +17,7 @@
 #include "BloodGpuSkinning.h"
 #include "BloodGpuProjection.h"
 #include "PainterWallmarkMask.h"
+#include "PainterAtmosFixup.h" // Painter V13: Atmospherics RC8 blood decals
 #include "PainterDent.h" // melee (value 3): a decal on a dented body
 #include "dxRenderDeviceRender.h"
 #include <unordered_map>
@@ -259,6 +260,7 @@ CWallmarksEngine::~CWallmarksEngine()
     clear();
 #ifdef USE_DX11
     delete staticSnapshots;staticSnapshots=nullptr;painter_static_blood_gpu::clear_programs();
+    painter_atmos_fixup::release(); // Painter V13: Atmospherics RC8 decal pass objects
 #endif
     hGeom.destroy();
 #ifdef USE_DX11
@@ -423,14 +425,15 @@ void CWallmarksEngine::static_wm_destroy(CWallmarksEngine::static_wallmark* W)
 }
 
 // render
-void CWallmarksEngine::static_wm_render(CWallmarksEngine::static_wallmark* W, FVF::LIT* & V)
+// writes vertices [first, first + count) of the mark
+void CWallmarksEngine::static_wm_render(CWallmarksEngine::static_wallmark* W, FVF::LIT* & V, u32 first, u32 count)
 {
 	float a = W->TimeEnd() == -1.f ? 0.f : (RDEVICE.fTimeGlobal - W->TimeStart()) / W->TimeEnd();
 	int aC = iFloor(a * 255.f);
 	clamp(aC, 0, 255);
 	u32 C = BloodThermalWallmark::Color(RDEVICE.fTimeGlobal-W->TimeStart(),aC,W->m_thermal_blood,W->m_thermal_stamp);
-	FVF::LIT* S = &*W->verts.begin();
-	FVF::LIT* E = &*W->verts.end();
+	FVF::LIT* S = W->verts.data() + first;
+	FVF::LIT* E = S + count;
 	for (; S != E; S++, V++)
 	{
 		V->p.set(S->p);
@@ -525,7 +528,7 @@ void CWallmarksEngine::BuildMatrix(Fmatrix& mView, float invsz, const Fvector& f
 
 // demonized: add user defined rotation to wallmark
 void CWallmarksEngine::AddWallmark_internal(CDB::TRI* pTri, const Fvector* pVerts, const Fvector& contact_point,
-                                            ref_shader hShader, float sz, float ttl, float rotation,const BloodThermalStamp& stamp)
+                                            ref_shader hShader, float sz, float ttl, float rotation,const BloodThermalStamp& stamp, bool bloodGeometry)
 {
 	BloodNativeProfile::Scope profileCreate(BloodNativeProfile::Stage::StaticCreate);
 	// query for polygons in bounding box
@@ -549,14 +552,30 @@ void CWallmarksEngine::AddWallmark_internal(CDB::TRI* pTri, const Fvector* pVert
     BloodNativeProfile::Scope profileAdjacency(BloodNativeProfile::Stage::StaticAdjacency);
     sml_collector.clear();
     sml_collector.reserve(real_tcnt);
-    sml_collector.add_face_packed_D(pVerts[pTri->verts[0]], pVerts[pTri->verts[1]], pVerts[pTri->verts[2]], 0);
-    for (u32 t = 0; t < triCount; t++)
+    // Small patches already fit the linear collector. Bound the scratch reservation on unusually large boxes.
+    if (bloodGeometry && triCount >= 48 && triCount <= 8191)
     {
-        CDB::TRI* T = tris + xrc.r_begin()[t].id;
-        if (T == pTri) continue;
-        sml_collector.add_face_packed_D(pVerts[T->verts[0]], pVerts[T->verts[1]], pVerts[T->verts[2]], 0);
+        sml_topology.begin(real_tcnt);
+        sml_topology.add(sml_collector, pVerts, *pTri);
+        for (u32 i = 0; i < triCount; ++i)
+        {
+            const CDB::TRI* face = tris + xrc.r_begin()[i].id;
+            if (face != pTri)
+                sml_topology.add(sml_collector, pVerts, *face);
+        }
+        sml_topology.connect(sml_collector, sml_adjacency);
     }
-    sml_collector.calc_adjacency(sml_adjacency);
+    else
+    {
+        sml_collector.add_face_packed_D(pVerts[pTri->verts[0]], pVerts[pTri->verts[1]], pVerts[pTri->verts[2]], 0);
+        for (u32 t = 0; t < triCount; t++)
+        {
+            CDB::TRI* T = tris + xrc.r_begin()[t].id;
+            if (T == pTri) continue;
+            sml_collector.add_face_packed_D(pVerts[T->verts[0]], pVerts[T->verts[1]], pVerts[T->verts[2]], 0);
+        }
+        sml_collector.calc_adjacency(sml_adjacency);
+    }
     profileAdjacency.Stop();
 
 	// calc face normal
@@ -679,7 +698,7 @@ void CWallmarksEngine::AddStaticBloodWallmark(CDB::TRI* tri,const Fvector* verts
 {
     if(!r_wallmarks_static)return;
     xrCriticalSectionGuard guard(lock);
-    AddWallmark_internal(tri,verts,point,shader,size,ttl,rotation,stamp);
+    AddWallmark_internal(tri,verts,point,shader,size,ttl,rotation,stamp,true);
 }
 
 void CWallmarksEngine::AddSkeletonWallmark(const Fmatrix* xf, CKinematics* obj, ref_shader& sh, const Fvector& start,
@@ -727,7 +746,7 @@ void CWallmarksEngine::AddSkeletonWallmark(intrusive_ptr<CSkeletonWallmark> wm)
 extern float r_ssaDISCARD;
 ICF void BeginStream(ref_geom hGeom, u32& w_offset, FVF::LIT*& w_verts, FVF::LIT*& w_start)
 {
-	PROF_EVENT("BeginStream");
+	PROF_EVENT("BeginStream", PROF_CAT(VFX));
 	BloodNativeProfile::Scope profileMap(BloodNativeProfile::Stage::StreamMap);
 	w_offset = 0;
 	w_verts = (FVF::LIT*)RCache.Vertex.Lock(MAX_TRIS * 3, hGeom->vb_stride, w_offset);
@@ -737,7 +756,7 @@ ICF void BeginStream(ref_geom hGeom, u32& w_offset, FVF::LIT*& w_verts, FVF::LIT
 ICF void FlushStream(ref_geom hGeom, ref_shader shader, u32& w_offset, FVF::LIT*& w_verts, FVF::LIT*& w_start,
                      BOOL bSuppressCull)
 {
-	PROF_EVENT("FlushStream");
+	PROF_EVENT("FlushStream", PROF_CAT(VFX));
 	u32 w_count = u32(w_verts - w_start);
 	{
 		BloodNativeProfile::Scope profileUnmap(BloodNativeProfile::Stage::StreamUnmap);
@@ -1227,9 +1246,40 @@ void CWallmarksEngine::Render()
         }
 #endif
 
+#ifdef USE_DX11
+        // Painter V13, Atmospherics RC8 (PainterAtmosFixup.h): where Painter's RC8 blood decal program is installed and its
+        // marks are on the level, the blood decal slots are drawn first, blended, and one full-screen pass puts RC8's material
+        // code back; then the other slots. Otherwise (every other shader set) one pass over the slots as always.
+        painter_atmos_fixup::View painter_atmos;
+        {
+            bool painter_atmos_marks = false;
+            for (wm_slot* s : marks)
+            {
+                if (painter_atmos_marks || !painter_atmos_fixup::armed(s->shader))
+                    continue;
+                painter_atmos_marks = (r_wallmarks_static && (!s->static_items.empty() || (staticSnapshots && staticSnapshots->has(s)))) ||
+                    (r_wallmarks_dynamic && !s->skeleton_items.empty());
+            }
+            if (painter_atmos_marks)
+                painter_atmos.begin();
+        }
+        const int painter_atmos_passes = painter_atmos.split() ? 2 : 1;
+#else
+        const int painter_atmos_passes = 1;
+#endif
+        for (int painter_atmos_pass = 0; painter_atmos_pass < painter_atmos_passes; ++painter_atmos_pass)
+        {
+#ifdef USE_DX11
+        if (painter_atmos_pass == 1)
+            painter_atmos.resolve();
+#endif
         for (int i = 0; i < marks.size(); i++)
         {
             wm_slot* slot = marks[i];
+#ifdef USE_DX11
+            if (painter_atmos.split() && painter_atmos_fixup::armed(slot->shader) != (painter_atmos_pass == 0))
+                continue;
+#endif
 #if defined(USE_DX11)
             RCache.set_RT(ps_r2_heatvision>0 && BloodThermalWallmark::Compatible(slot->shader) ?
                 RImplementation.Target->rt_Heat->pRT : nullptr,1);
@@ -1302,8 +1352,9 @@ void CWallmarksEngine::Render()
             auto render_prepared = [&](intrusive_ptr<CSkeletonWallmark> W, FVF::LIT*& vertices,
                 const CKinematics::WallmarkRenderPreparation* prepared)
             {
-                if (prepared) W->Parent()->RenderWallmarkPrepared(W, vertices, *prepared);
-                else W->Parent()->RenderWallmark(W, vertices);
+                // every face of the mark: a mark larger than one lock is staged whole and streamed in chunks below
+                if (prepared) W->Parent()->RenderWallmarkPrepared(W, vertices, *prepared, 0, u32(-1));
+                else W->Parent()->RenderWallmark(W, vertices, 0, u32(-1));
             };
             auto render_cpu_mark = [&](intrusive_ptr<CSkeletonWallmark> W,
                 const CKinematics::WallmarkRenderPreparation* prepared)
@@ -1599,18 +1650,43 @@ void CWallmarksEngine::Render()
             };
 #endif
 
+            // A mark can have more vertices than one lock (static marks are uncapped and can reach 22k
+            // triangles on dense geometry), so write it in chunks that fit, flushing between them.
+            auto write_bounded = [&](u32 total, BOOL suppress_cull, auto&& write)
+            {
+                for (u32 first = 0; first < total;)
+                {
+                    const u32 count = _min(total - first, max_verts);
+                    if (stream_open && u32(w_verts - w_start) + count > max_verts)
+                    {
+                        flush_stream(suppress_cull);
+                        continue;
+                    }
+                    begin_stream();
+                    if (!write(first, count))
+                        return;
+                    first += count;
+                }
+            };
+
             // static wallmarks
             if (!static_empty)
             {
                 BloodNativeProfile::Scope profileStatic(BloodNativeProfile::Stage::RenderStatic);
-                PROF_EVENT("STATIC_WALLMARKS");
+                PROF_EVENT("STATIC_WALLMARKS", PROF_CAT(VFX));
 #ifdef USE_DX11
                 if(staticSnapshots && staticSnapshots->has(slot)){
                     staticSnapshots->draw(slot,ssaCLIP,[&](wm_slot* source,static_wallmark* W){
-                        u32 offset=0;FVF::LIT* end=nullptr;FVF::LIT* begin=nullptr;
-                        BeginStream(hGeom,offset,end,begin);
-                        static_wm_render(W,end);
-                        FlushStream(hGeom,source->shader,offset,end,begin,FALSE);
+                        // in chunks that fit one lock, like the marks below
+                        const u32 total=u32(W->verts.size());
+                        for(u32 first=0;first<total;){
+                            const u32 count=_min(total-first,max_verts);
+                            u32 offset=0;FVF::LIT* end=nullptr;FVF::LIT* begin=nullptr;
+                            BeginStream(hGeom,offset,end,begin);
+                            static_wm_render(W,end,first,count);
+                            FlushStream(hGeom,source->shader,offset,end,begin,FALSE);
+                            first+=count;
+                        }
                     });
                 }
 #endif
@@ -1635,28 +1711,11 @@ void CWallmarksEngine::Render()
 #endif
                         if (ssa >= ssaCLIP)
                         {
-                            if (W->verts.size() > max_verts)
+                            write_bounded(u32(W->verts.size()), FALSE, [&](u32 first, u32 count)
                             {
-                                flush_stream(FALSE);
-                                if (prepare_large_mark(W->verts.size()))
-                                {
-                                    FVF::LIT* staged_end = large_wallmark_vertices.data();
-                                    // Keep the original static fade/color calculation.
-                                    static_wm_render(W, staged_end);
-                                    stream_large_mark(static_cast<size_t>(staged_end -
-                                        large_wallmark_vertices.data()), FALSE);
-                                }
-                                else
-                                    Msg("! Failed to stage oversized static wallmark");
-                                continue;
-                            }
-                            u32 w_count = stream_open ? u32(w_verts - w_start) : 0;
-                            if ((w_count + W->verts.size()) >= max_verts)
-                            {
-                                flush_stream(FALSE);
-                            }
-                            begin_stream();
-                            static_wm_render(W, w_verts);
+                                static_wm_render(W, w_verts, first, count);
+                                return true;
+                            });
                         }
                     }
                 }
@@ -1672,7 +1731,7 @@ void CWallmarksEngine::Render()
             if (!skeleton_empty)
             {
                 BloodNativeProfile::Scope profileBodies(BloodNativeProfile::Stage::RenderBody);
-                PROF_EVENT("DYNAMIC_WALLMARKS");
+                PROF_EVENT("DYNAMIC_WALLMARKS", PROF_CAT(VFX));
 #ifdef USE_DX11
                 // R22: GPU-skinned marks were batched and dispatched before the slot loop (one batch per frame);
                 // here a run of consecutive marks of one body is one draw over its contiguous output range.
@@ -1792,6 +1851,7 @@ void CWallmarksEngine::Render()
 #endif
             flush_stream(!skeleton_empty);
         }
+        } // painter_atmos_pass
 #ifdef USE_DX11
         if (gpu_skinning)
         {

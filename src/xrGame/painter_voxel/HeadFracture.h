@@ -33,11 +33,28 @@ struct Result {bool done{};unsigned planes{},torn{};Vec centre{},up{};std::vecto
     unsigned tissueRan{},tissueBuilt{};std::size_t tissueTriangles{};double tissueMs{};const char*tissueRefusal{};}; // T1: the fractures' torn ends (release log)
 // The brain's centre and its extent along `up` (rest space) from the cranial measure's brain spans.
 inline bool brain(const CranialMeasure&m,Vec up,Vec&centre,double&low,double&high){
-    if(!m.valid||m.brain.blocks.empty())return false;double n=0;Vec sum{0,0,0};low=1e30;high=-1e30;
+    if(!m.valid||m.brain.blocks.empty())return false;
+    for(const auto& b:m.restBounds){
+        if(b.available&&b.axis.x==up.x&&b.axis.y==up.y&&b.axis.z==up.z){
+            centre=b.centre;low=b.low;high=b.high;return true;
+        }
+    }
+    double n=0;Vec sum{0,0,0};low=1e30;high=-1e30;
     for(const auto&b:m.brain.blocks)for(const auto&s:b.spans){const double len=double(s.hi-s.lo);if(len<=0)continue;
         const Vec a=m.brain.origin+Vec{s.x+.5,s.y+.5,s.lo+.5}*m.brain.pitch,c=m.brain.origin+Vec{s.x+.5,s.y+.5,s.hi-.5}*m.brain.pitch;
         sum=sum+(a+c)*(.5*len);n+=len;low=std::min(low,std::min(dot(a,up),dot(c,up)));high=std::max(high,std::max(dot(a,up),dot(c,up)));}
     if(n<1000)return false;centre=sum*(1./n);return true;}
+inline void prepareRestBounds(CranialMeasure& m,const std::vector<SeverSegment>& segments){
+    if(!m.valid)return;
+    Vec axes[2]={{0,1,0},{0,1,0}};
+    for(const auto& s:segments){
+        if(std::abs(s.radius-.075)<1e-6&&s.axis.y>.5){axes[1]=unit(s.axis);break;}
+    }
+    for(unsigned i=0;i<2;++i){
+        auto& b=m.restBounds[i];b.axis=axes[i];
+        b.available=brain(m,b.axis,b.centre,b.low,b.high);
+    }
+}
 // headsize: the head's floor (fracture() below): the neck row's top station, or 10 cm under the brain's centre without a neck row.
 inline Vec headFloor(const SeverSegment*neck,const Vec&C){return neck?(neck->stations.empty()?neck->pivot+neck->axis*neck->length:neck->stations.back().center):C-Vec{0,.10,0};}
 // headsize: has this round an opening on the head - above the head's floor (head_burst::opening, the test of the head's plan)?
@@ -53,10 +70,23 @@ inline bool onHead(const std::vector<SeverSegment>&segments,const CranialMeasure
     auto tissueAt=[&](const Vec&p){const unsigned l=closure->sample(p.x,p.y,p.z)&63u;return l!=0&&l!=16;};
     Vec X,mouth,o;return head_burst::opening(entry,P0,d,penetration,tissueAt,&headAt,Vec{0,1,0},false,X,mouth,o);}
 // entry/direction: the bullet's path (rest space). seed: the shot's.
+inline const std::vector<const ResolvedTunnel*>& fractureHistory(
+    const std::vector<const ResolvedTunnel*>& cuts,const ResolvedCutHistory* history,
+    const std::vector<ResolvedTunnel>* pending,std::vector<const ResolvedTunnel*>& gathered){
+    if(!history&&!pending)return cuts;
+    gathered=cuts;
+    std::vector<const ResolvedCutHistory*> chain;
+    for(auto p=history;p;p=p->parent.get())chain.push_back(p);
+    for(auto it=chain.rbegin();it!=chain.rend();++it)
+        for(const auto& cut:(*it)->appended)gathered.push_back(&cut);
+    if(pending)for(const auto& cut:*pending)gathered.push_back(&cut);
+    return gathered;
+}
 inline Result fracture(Grid&g,const std::vector<SeverSegment>&segments,SeverState&state,const CranialMeasure&cranial,
     const std::vector<const ResolvedTunnel*>&cuts,const painter_detail::TissueField*countField,Vec entry,Vec direction,std::uint64_t seed,std::uint16_t bone,
     Event kind=pieces,const painter_detail::TissueField*closure=nullptr,const head_burst::Round*round=nullptr, // headfix: the round sizes a value-3 burst
-    bool ownScale=false,bool ballistic=false){ // headsize (value 3): the head's own scale and placement (the Extreme damage mode, a crushing weapon's blow)
+    bool ownScale=false,bool ballistic=false,const ResolvedCutHistory* history=nullptr,
+    const std::vector<ResolvedTunnel>* pending=nullptr){ // headsize (value 3): the head's own scale and placement (the Extreme damage mode, a crushing weapon's blow)
     Result r;const auto t0=core::Clock::now();
     Vec up{0,1,0}; // rest pose stands upright; the neck row's axis when the profile has one
     const SeverSegment*neck=nullptr; // headsize: the neck row (its far end is the head joint)
@@ -109,7 +139,9 @@ inline Result fracture(Grid&g,const std::vector<SeverSegment>&segments,SeverStat
         const Vec rk=unit(pa*std::cos(phi)+pb*std::sin(phi));Plan p;p.normal=unit(cross(baseN,rk));
         p.point=V+rk*.035+baseN*.03;
         p.keep={{V,rk},{B,baseN}};p.keepCenter=C;p.keepRadius=.16;plans.push_back(std::move(p));}
-    // value 3 returned above (headfix: HeadBurst.h)
+    // Only the plane fractures consume prior cuts.
+    std::vector<const ResolvedTunnel*> gathered;
+    const auto& prior=fractureHistory(cuts,history,pending,gathered);
     std::set<Cell> touched;
     for(std::size_t i=0;i<plans.size();++i){const auto&pl=plans[i];
         SeverSegment seg;seg.bone=bone;seg.pivot=pl.point;seg.axis=pl.normal;seg.radius=.09;seg.halfWidth=.004;seg.length=.01;
@@ -119,7 +151,7 @@ inline Result fracture(Grid&g,const std::vector<SeverSegment>&segments,SeverStat
         TearForce force{&seg,&seg.stations[0],&plane};force.keep=&pl.keep;force.keepCenter=pl.keepCenter;force.keepRadius=pl.keepRadius;force.keepIslands=true;force.headTear=pl.headTear?pl.headTear:(i==0?1:2); // the cap's fracture deep and lumpy, the radial ones light // the skull splinters, the scalp pulls back ~1 cm: pieces stay whole
         TearGuide guide;guide.tear_radius=.004;
         const std::set<Cell> where{Grid::tileKey(Cell{int(std::floor((pl.point.x-g.origin.x)/g.pitch)),int(std::floor((pl.point.y-g.origin.y)/g.pitch)),int(std::floor((pl.point.z-g.origin.z)/g.pitch))})};
-        std::vector<const ResolvedTunnel*> all=cuts;for(const auto&rec:r.records)all.push_back(&rec);
+        std::vector<const ResolvedTunnel*> all=prior;for(const auto&rec:r.records)all.push_back(&rec);
         auto v=damageTear(g,segments,state,where,2.,all,countField,nullptr,nullptr,&guide,&force,closure,&d);
         ++r.planes;if(v.tear)++r.torn;
         if(v.tissueRan){++r.tissueRan;r.tissueMs+=v.tissueMs;if(v.tissueTriangles){++r.tissueBuilt;r.tissueTriangles+=v.tissueTriangles;}

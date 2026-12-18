@@ -157,6 +157,7 @@ BOOL CPhysicsSkeletonObject::UsedAI_Locations()
 
 void CPhysicsSkeletonObject::UpdateCL()
 {
+    if(m_painter_thermal_rope&&object_removed())return;
 	inherited::UpdateCL();
 	PHObjectPositionUpdate();
     painter_piece_continuation::queue(*this);
@@ -164,6 +165,7 @@ void CPhysicsSkeletonObject::UpdateCL()
 
 void CPhysicsSkeletonObject::Hit(SHit* hit)
 {
+    if(m_painter_thermal_rope&&(object_removed()||(hit&&painter_gut_spill::blast_hit(*this,*hit))))return;
     if(hit)painter_piece_continuation::capture(*this,*hit);
     inherited::Hit(hit);
 }

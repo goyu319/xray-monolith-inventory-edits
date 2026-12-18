@@ -32,6 +32,7 @@ struct Piece {
     // For each weighted bone absent from fitted, a proven retained element ID.
     // BI_NONE for weighted bones already represented by their own element.
     std::vector<u16> pose_anchors;
+    u64 pose_link_mask=0; // Weighted bones that need a fitted pose link, validated at split admission.
     u64 visible_bones=0;
     u16 root_bone=BI_NONE;
     Fmatrix anchor_model; // Native mTransform at the capture barrier.
@@ -59,6 +60,7 @@ struct Prepared {
     std::vector<PHFittedBone> stump_physics;
     std::vector<PHFittedBone> stump_flesh_gear; // gearbody: boxes around the body's merged gear - the bullet flesh test only
     std::vector<u16> stump_pose_anchors;
+    u64 stump_pose_link_mask=0;
     u64 stump_visible_bones=0;
     u16 stump_root_bone=BI_NONE;
     std::vector<Piece> pieces;

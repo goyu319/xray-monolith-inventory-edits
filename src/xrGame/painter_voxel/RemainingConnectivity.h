@@ -365,70 +365,109 @@ struct DeriveBudget {
 struct DeriveAbort {bool crossed{};std::uint64_t work{},spans{},runs{},unionSteps{};const char*phase{""};};
 // The serial labelling's result from spans whose columns are final. False when the serial code would refuse on its work budget
 // (union steps against room = limit - subtract work, then the N label units); out.spans' labels are then incomplete (discarded).
-inline bool labelSideBySide(Topology&out,const Limits&limits,std::uint64_t&labelWork,unsigned threads,DeriveAbort*abort){
-    const std::size_t N=out.spans.size(),NC=out.columns.size();
-    if(!N||N>=std::size_t(UINT32_MAX))return false;
-    const std::uint64_t room=limits.work>=out.work?limits.work-out.work:0;
-    std::unique_ptr<std::atomic<std::uint32_t>[]> par(new std::atomic<std::uint32_t>[N]);
-    gfy_live::sep::parallel(N,1u<<15,threads,[&](std::size_t a,std::size_t b,std::size_t){for(std::size_t i=a;i<b;++i)par[i].store(std::uint32_t(i),std::memory_order_relaxed);});
-    auto find=[&](std::uint32_t a){for(;;){std::uint32_t q=par[a].load(std::memory_order_relaxed);if(q==a)return a;const std::uint32_t g2=par[q].load(std::memory_order_relaxed);
-        if(g2!=q)par[a].compare_exchange_weak(q,g2,std::memory_order_relaxed);a=g2;}};
-    auto unite=[&](std::uint32_t a,std::uint32_t b){for(;;){a=find(a);b=find(b);if(a==b)return;if(a<b)std::swap(a,b);std::uint32_t e=a;
-        if(par[a].compare_exchange_strong(e,b,std::memory_order_relaxed))return;}};
-    std::atomic<std::uint64_t> steps{0};std::atomic<bool> crossed{false};
-    gfy_live::sep::parallel(NC,4096,threads,[&](std::size_t k0,std::size_t k1,std::size_t){
-        if(k0>=k1)return;std::uint64_t w=0;const auto&cols=out.columns;
-        // union steps reported every DeriveBudget::quantum steps inside the merge walk: at most T*quantum steps past the crossing
-        auto flush=[&]{const auto total=steps.fetch_add(w,std::memory_order_relaxed)+w;w=0;if(total>room)crossed.store(true,std::memory_order_relaxed);return !crossed.load(std::memory_order_relaxed);};
-        bool stop=false;
-        auto connect=[&](const Column&a,const Column*b){if(!b||stop)return;
-            auto i=a.first,j=b->first;const auto ie=i+a.count,je=j+b->count;
-            while(i<ie&&j<je){++w;if(w>=DeriveBudget::quantum&&!flush()){stop=true;return;}const auto&u=out.spans[i];const auto&v=out.spans[j];
-                if(std::max(u.lo,v.lo)<std::min(u.hi,v.hi))unite(i,j);
-                if(u.hi<v.hi)++i;else ++j;}};
-        std::size_t below=std::size_t(std::lower_bound(cols.begin(),cols.end(),std::array<int,2>{{cols[k0].x,cols[k0].y-1}},
-            [](const Column&c,const std::array<int,2>&q){return xyLess(c.x,c.y,q[0],q[1]);})-cols.begin());
-        for(std::size_t k=k0;k<k1;++k){const auto&c=cols[k];
-            if((k&2047u)==0)gfy_live::sep::throwIfCanceled(); // split2: a derive nobody waits for any more stops here (prepare(): still connected)
-            const Column*left=k&&cols[k-1].y==c.y&&cols[k-1].x==c.x-1?&cols[k-1]:nullptr;
-            while(below<NC&&xyLess(cols[below].x,cols[below].y,c.x,c.y-1))++below;
-            const Column*down=below<NC&&cols[below].x==c.x&&cols[below].y==c.y-1?&cols[below]:nullptr;
-            connect(c,left);connect(c,down);
-            if(stop)return;}
-        flush();});
-    const std::uint64_t uw=steps.load();
-    if(abort){abort->unionSteps=uw;}
-    if(crossed.load()||uw+N>room){if(abort){abort->crossed=true;abort->phase=crossed.load()?"union":"label";}return false;}
-    // every span's parent made its root (roots are final once the unions are done), the roots in span order, ids by that order
-    const std::size_t rc=std::max<std::size_t>(1,gfy_live::sep::chunkCount(N,1u<<15,threads));
-    std::vector<std::vector<std::uint32_t>> rootParts(rc);
-    gfy_live::sep::parallel(N,1u<<15,threads,[&](std::size_t a,std::size_t b,std::size_t chunk){auto&R=rootParts[chunk];
-        for(std::size_t block=a;block<b;block+=8192){gfy_live::sep::throwIfCanceled(); // split2: per block, the walk itself is unchanged
-         for(std::size_t i=block,blockEnd=std::min(b,block+8192);i<blockEnd;++i){const auto r=find(std::uint32_t(i));par[i].store(r,std::memory_order_relaxed);if(r==i)R.push_back(r);}}});
-    std::vector<std::uint32_t> roots;for(auto&R:rootParts){roots.insert(roots.end(),R.begin(),R.end());std::vector<std::uint32_t>().swap(R);}
-    const std::size_t K=roots.size();
-    out.components.assign(K+1,Component{});
-    auto idOf=[&](std::uint32_t r){return std::uint32_t(std::lower_bound(roots.begin(),roots.end(),r)-roots.begin())+1;};
-    const std::size_t sc=std::max<std::size_t>(1,gfy_live::sep::chunkCount(NC,4096,threads));
-    const bool local=K<=4096;
-    std::vector<std::vector<Component>> part(local?sc:0,std::vector<Component>(local?K+1:0));std::vector<std::uint64_t> cells(sc,0);
-    gfy_live::sep::parallel(NC,4096,threads,[&](std::size_t k0,std::size_t k1,std::size_t chunk){std::uint64_t total=0;
-        for(std::size_t k=k0;k<k1;++k){if((k&2047u)==0)gfy_live::sep::throwIfCanceled(); // split2
-            const auto&c=out.columns[k];for(auto i=c.first;i<c.first+c.count;++i){auto&s=out.spans[i];s.component=idOf(par[i].load(std::memory_order_relaxed));
-            if(!local)continue;auto&component=part[chunk][s.component];
-            component.cells+=std::uint64_t(s.hi-s.lo);total+=std::uint64_t(s.hi-s.lo);
-            component.lo[0]=std::min(component.lo[0],c.x);component.hi[0]=std::max(component.hi[0],c.x+1);
-            component.lo[1]=std::min(component.lo[1],c.y);component.hi[1]=std::max(component.hi[1],c.y+1);
-            component.lo[2]=std::min(component.lo[2],s.lo);component.hi[2]=std::max(component.hi[2],s.hi);}}
-        cells[chunk]=total;});
-    if(local){for(std::size_t c=0;c<sc;++c){out.cells+=cells[c];for(std::size_t k=1;k<=K;++k){auto&d=out.components[k];const auto&q=part[c][k];d.cells+=q.cells;
-        for(int a=0;a<3;++a){d.lo[a]=std::min(d.lo[a],q.lo[a]);d.hi[a]=std::max(d.hi[a],q.hi[a]);}}}}
-    else for(const auto&c:out.columns)for(auto i=c.first;i<c.first+c.count;++i){const auto&s=out.spans[i];auto&component=out.components[s.component];
-        component.cells+=std::uint64_t(s.hi-s.lo);out.cells+=std::uint64_t(s.hi-s.lo);
-        component.lo[0]=std::min(component.lo[0],c.x);component.hi[0]=std::max(component.hi[0],c.x+1);
-        component.lo[1]=std::min(component.lo[1],c.y);component.hi[1]=std::max(component.hi[1],c.y+1);
-        component.lo[2]=std::min(component.lo[2],s.lo);component.hi[2]=std::max(component.hi[2],s.hi);}
-    labelWork=uw+N;out.work+=labelWork;
+inline bool labelSideBySide(Topology& out, const Limits& limits, std::uint64_t& labelWork,
+                            unsigned threads, DeriveAbort* abort) {
+    const std::size_t spanCount = out.spans.size(), columnCount = out.columns.size();
+    if (!spanCount || spanCount >= UINT32_MAX) return false;
+    const std::uint64_t room = limits.work >= out.work ? limits.work - out.work : 0;
+    const auto& columns = out.columns;
+
+    // Each worker owns a contiguous range of columns. All but the first row or two
+    // have both predecessors in that range. Join crossing edges after workers return.
+    std::vector<std::uint32_t> parents(spanCount);
+    auto root = [&](std::uint32_t span) {
+        while (parents[span] != span) {
+            span = parents[span] = parents[parents[span]];
+        }
+        return span;
+    };
+    auto join = [&](std::uint32_t a, std::uint32_t b) {
+        a = root(a); b = root(b);
+        if (a > b) parents[a] = b;
+        else if (b > a) parents[b] = a;
+    };
+    const std::size_t chunks = gfy_live::sep::chunkCount(columnCount, 4096, threads);
+    struct Range {
+        std::vector<std::pair<std::uint32_t,std::uint32_t>> boundary;
+    };
+    std::vector<Range> ranges(chunks);
+    std::atomic<std::uint64_t> work{0};
+    std::atomic<bool> exceeded{false};
+    auto connect = [&](const Column& a, const Column& b, std::uint64_t& pending) {
+        auto i = a.first, j = b.first;
+        const auto endA = a.first+a.count, endB = b.first+b.count;
+        while (i < endA && j < endB) {
+            if (++pending == DeriveBudget::quantum) {
+                const auto total = work.fetch_add(pending, std::memory_order_relaxed) + pending;
+                pending = 0;
+                if (total > room) exceeded.store(true, std::memory_order_relaxed);
+                if (exceeded.load(std::memory_order_relaxed)) return;
+            }
+            const auto& u = out.spans[i];
+            const auto& v = out.spans[j];
+            if (std::max(u.lo,v.lo) < std::min(u.hi,v.hi)) join(i,j);
+            if (u.hi < v.hi) ++i; else ++j;
+        }
+    };
+    gfy_live::sep::parallel(columnCount,4096,threads,[&](std::size_t first,std::size_t last,std::size_t chunk) {
+        if (first == last) return;
+        auto& boundary = ranges[chunk].boundary;
+        std::uint64_t pending = 0;
+        auto down = std::size_t(std::lower_bound(columns.begin(),columns.end(),
+            std::array<int,2>{{columns[first].x, columns[first].y-1}},
+            [](const Column& c,const std::array<int,2>& q){ return xyLess(c.x,c.y,q[0],q[1]); })-columns.begin());
+        for (std::size_t k = first; k < last; ++k) {
+            if ((k & 2047u) == 0) gfy_live::sep::throwIfCanceled();
+            if (exceeded.load(std::memory_order_relaxed)) return;
+            const auto& c = columns[k];
+            for (auto i=c.first; i<c.first+c.count; ++i) parents[i] = i;
+            auto edge = [&](std::size_t prev) {
+                if (prev >= first) connect(c,columns[prev],pending);
+                else boundary.emplace_back(std::uint32_t(k),std::uint32_t(prev));
+            };
+            if (k && columns[k-1].y == c.y && columns[k-1].x == c.x-1) edge(k-1);
+            while (down<k && xyLess(columns[down].x,columns[down].y,c.x,c.y-1)) ++down;
+            if (down<k && columns[down].x == c.x && columns[down].y == c.y-1) edge(down);
+        }
+        if (work.fetch_add(pending,std::memory_order_relaxed)+pending > room)
+            exceeded.store(true,std::memory_order_relaxed);
+    });
+    std::uint64_t pending = 0;
+    for (const auto& range : ranges) for (const auto& pair : range.boundary) {
+        if (exceeded.load(std::memory_order_relaxed)) break;
+        if ((pending & 127u)==0) gfy_live::sep::throwIfCanceled();
+        connect(columns[pair.first],columns[pair.second],pending);
+    }
+    const auto unionWork = work.load()+pending;
+    if (abort) abort->unionSteps = unionWork;
+    if (exceeded.load() || unionWork+spanCount > room) {
+        if (abort) { abort->crossed = true; abort->phase = unionWork>room ? "union" : "label"; }
+        return false;
+    }
+
+    // Every root is the component's smallest index. Resolve through the already
+    // labelled predecessor in a single forward scan, including untouched spans.
+    out.components.assign(1,Component{});
+    for (std::size_t k=0; k<columnCount; ++k) {
+        if ((k&2047u)==0) gfy_live::sep::throwIfCanceled();
+        const auto& c = columns[k];
+        for (auto i=c.first; i<c.first+c.count; ++i) {
+            auto& span = out.spans[i];
+            if (parents[i] == i) {
+                span.component = std::uint32_t(out.components.size());
+                out.components.emplace_back();
+            } else {
+                span.component = out.spans[parents[i]].component;
+            }
+            auto& component = out.components[span.component];
+            const auto cells = std::uint64_t(span.hi-span.lo);
+            component.cells += cells; out.cells += cells;
+            component.lo[0] = std::min(component.lo[0],c.x); component.hi[0] = std::max(component.hi[0],c.x+1);
+            component.lo[1] = std::min(component.lo[1],c.y); component.hi[1] = std::max(component.hi[1],c.y+1);
+            component.lo[2] = std::min(component.lo[2],span.lo); component.hi[2] = std::max(component.hi[2],span.hi);
+        }
+    }
+    labelWork = unionWork+spanCount; out.work += labelWork;
     return true;
 }
 // The bands of derive() side by side, written in band order, then labelSideBySide. False: a cap was crossed (nothing is kept;

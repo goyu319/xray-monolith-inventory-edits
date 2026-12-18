@@ -1033,6 +1033,7 @@ void CKinematics::LL_ClearGeometryVariant()
 
 void CKinematics::Copy(dxRender_Visual* P)
 {
+	m_painter_wounded_track = {};
 	VERIFY(!m_geometry_donor && !m_runtime_geometry);
 	VERIFY(!((CKinematics*)P->dcast_PKinematics())->m_geometry_donor && !((CKinematics*)P->dcast_PKinematics())->m_runtime_geometry);
 #ifdef USE_DX11
@@ -1072,6 +1073,7 @@ void CKinematics::CalculateBones_Invalidate()
 
 void CKinematics::Spawn()
 {
+	m_painter_wounded_track = {};
 #ifdef USE_DX11
     ClearBloodCells();
 #endif
@@ -1129,6 +1131,7 @@ void CKinematics::Depart()
 void CKinematics::Release()
 {
     PhysicalScopeGlassMask = 0;
+	m_painter_wounded_track = {};
 #ifdef USE_DX11
     ClearBloodCells();
 #endif
@@ -2260,33 +2263,38 @@ bool CKinematics::CaptureWallmarkPose(u32 frame, const Fmatrix& world)
 	return true;
 }
 
-void CKinematics::RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & V)
+// skins faces [first_face, first_face + faces) of the mark, three vertices each
+void CKinematics::RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & V, u32 first_face, u32 faces)
 {
 	PROF_EVENT("CKinematics::RenderWallmark", PROF_CAT(VFX));
-	VERIFY(wm);
 	VERIFY(V);
 #ifdef USE_DX11
 	if (wm && wm->m_Faces.empty() && !wm->ResolveProjection()) return; // R37: faces present = draw them
 #endif
 	WallmarkRenderPreparation prepared;
-	if (PrepareWallmarkRender(wm, prepared)) RenderWallmarkPrepared(wm, V, prepared);
+	if (PrepareWallmarkRender(wm, prepared)) RenderWallmarkPrepared(wm, V, prepared, first_face, faces);
 }
 
 void CKinematics::RenderWallmarkPrepared(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT*& V,
-	const WallmarkRenderPreparation& prepared)
+	const WallmarkRenderPreparation& prepared, u32 first_face, u32 faces)
 {
 	VERIFY(V);
 	// The renderer consumes this result immediately, including backend failures.
 	// An unrelated/default result must never borrow another mark's pose storage.
 	if (!wm || prepared.wallmark != wm.get())
 	{
-		RenderWallmark(wm, V);
+		RenderWallmark(wm, V, first_face, faces);
 		return;
 	}
+	const u32 face_total = u32(wm->m_Faces.size());
+	const u32 begin_face = _min(first_face, face_total);
+	const u32 end_face = faces < face_total - begin_face ? begin_face + faces : face_total;
+	// The vertex cache holds the whole mark: a part of it skins from the live pose and leaves the cache as it is.
+	const bool whole_mark = begin_face == 0 && end_face == face_total;
 	const size_t vertex_count = prepared.vertex_count;
 	const u32 color = prepared.color;
-	const bool use_cache = prepared.use_cpu_cache;
-	const bool cache_current = prepared.cache_current;
+	const bool use_cache = whole_mark && prepared.use_cpu_cache;
+	const bool cache_current = whole_mark && prepared.cache_current;
 
 	if (use_cache && cache_current)
 	{
@@ -2301,7 +2309,7 @@ void CKinematics::RenderWallmarkPrepared(intrusive_ptr<CSkeletonWallmark> wm, FV
 		return;
 	}
 
-	wm->m_RenderCacheValid = false;
+	if (whole_mark) wm->m_RenderCacheValid = false;
 	FVF::LIT* const destination = V;
 	if (use_cache) V = wm->m_RenderVertices.data();
 #ifdef USE_DX11
@@ -2320,7 +2328,7 @@ void CKinematics::RenderWallmarkPrepared(intrusive_ptr<CSkeletonWallmark> wm, FV
 
 		// Preserve the skinning arithmetic and vertex order. Cache misses use the
 		// exact snapshots that form their key, never freshly changing live matrices.
-		for (u32 f_idx = 0; f_idx < wm->m_Faces.size(); f_idx++)
+		for (u32 f_idx = begin_face; f_idx < end_face; f_idx++)
 		{
 			const CSkeletonWallmark::WMFace& F = wm->m_Faces[f_idx];
 #ifdef USE_DX11
@@ -2428,7 +2436,7 @@ void CKinematics::RenderWallmarkPrepared(intrusive_ptr<CSkeletonWallmark> wm, FV
 		wm->m_RenderColor = color;
 	}
 	wm->XFORM()->transform_tiny(wm->m_Bounds.P, wm->m_LocalBounds.P);
-	wm->m_RenderCacheValid = use_cache;
+	if (whole_mark) wm->m_RenderCacheValid = use_cache;
 }
 
 void CKinematics::ClearWallmarks()

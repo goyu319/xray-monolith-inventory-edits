@@ -110,6 +110,8 @@ bool CLevel::net_start1()
 {
 	PERF_SCOPE("load_callback", "net_start1");
 	PROF_EVENT("CLevel::net_start1", PROF_CAT(Scene));
+    extern void painter_voxel_preload_catalog();
+    painter_voxel_preload_catalog();
 	// Start client and server if need it
 	if (m_caServerOptions.size())
 	{

@@ -37,13 +37,6 @@ void loadSourceEditsLocked()
     for (LPSTR n : *list)
     {
         std::string name = pse::normalizePath(n);
-        // GOYU: lists named "*upscaler*" edit BloodEngine's own DX11 DLSS/FSR3 shaders. This exe has its own
-        // DLSS / frame generation path and does not use those shaders, so those lists are not read.
-        if (name.find("upscaler") != std::string::npos)
-        {
-            Msg("* [painter edits] %s skipped (BloodEngine's own upscaler; this exe uses its own)", name.c_str());
-            continue;
-        }
         if (name.size() > 4 && name.compare(name.size() - 4, 4, ".txt") == 0 && name.find('/') == std::string::npos)
             names.push_back(name);
     }
@@ -128,6 +121,8 @@ bool painterSourceEdits(LPCSTR path, const void* data, u32 size, const void*& ed
         }
         else if (r.status == pse::Status::Present)
             Msg("* [painter edits] %s: already edited (%d edits found in the file)", fe->path.c_str(), r.present);
+        else if (r.status == pse::Status::Skipped)
+            Msg("* [painter edits] %s: no section for this version of the file", fe->path.c_str());
         else if (!fe->fallback.empty() && readSourceEditFallback(fe->fallback, entry.text))
         {
             entry.replaced = true;

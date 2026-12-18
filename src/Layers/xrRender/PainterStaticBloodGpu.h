@@ -2,6 +2,7 @@
 #ifdef USE_DX11
 #include "PainterStaticBloodOutputs.h"
 #include "PainterSoftShader.h"
+#include "PainterAtmosState.h" // Painter V13: Atmospherics RC8 blood decals
 #include "BloodThermalWallmark.h"
 #include "ResourceManager.h"
 #include "dxRenderDeviceRender.h"
@@ -105,7 +106,7 @@ inline bool compatible(const ref_shader& src){return find_program(src,supported(
 inline bool clone(Patch& slot,const ref_shader& src,unsigned outputs){
     const auto& op=src->E[0]->passes[0];
     const ref_ps* cached=find_program(src,outputs);if(!cached)return false;
-    xrCriticalSectionTryGuard guard(DEV->PainterBloodCreationGuard());if(!guard.owns_lock())return false;
+    PainterCreationTryGuard guard(*DEV);if(!guard.owns_lock())return false;
     SPass pass;pass.state=op->state;pass.vs=op->vs;pass.C=op->C;pass.gs=op->gs;pass.hs=op->hs;pass.ds=op->ds;pass.cs=op->cs;
     pass.ps=*cached;
     if(!pass.ps||!pass.ps->ps)return false;
@@ -121,6 +122,8 @@ inline bool clone(Patch& slot,const ref_shader& src,unsigned outputs){
             textures.emplace_back(c->samp.index,*binding);++bound;continue;
         }
         if(!xr_strcmp(n,"painter_static_blood_clock")){if(c->type!=RC_float)return false;c->handler=&clock();liveClock=true;continue;}
+        // Atmospherics RC8: BloodEngine's decal pass switch (PainterAtmosState.h), also where the installed decal lacks it
+        if(!xr_strcmp(n,"painter_atmos_fixup")){if(c->type!=RC_float)return false;c->handler=painter_atmos_fixup_binder();continue;}
         auto* prior=op->constants->get(n);
         if(!prior||prior->type!=c->type)return false;
         c->handler=prior->handler;

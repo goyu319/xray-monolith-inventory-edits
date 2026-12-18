@@ -78,9 +78,9 @@ inline bool drain(CPhysicsShellHolder& object,Queue& pending,bool allow_sever){
                 object.XFORM().transform_tiny(world,model);sever["point"]=world;receipt["sever"]=sever;
                 painter_damaged_fragment::arm_cut(object.ID(),impact.sever_bone,rest,{float(impact.sever_axis.x),float(impact.sever_axis.y),float(impact.sever_axis.z)});
                 const bool cranial=impact.sever_bone==k->LL_BoneID("bip01_head")||impact.sever_bone==k->LL_BoneID("bip01_neck");
-                if(impact.sever_dangling&&impact.sever_bone<k->LL_BoneCount()&&(!cranial||impact.gore.head_remnants_enabled))
+                if(impact.sever_dangling&&impact.sever_bone<k->LL_BoneCount()&&!cranial)
                     painter_damaged_fragment::arm_tether(object.ID(),impact.sever_bone,rest,
-                        1500.f*float(cranial?impact.gore.head_tether_strength_mult:1.),u32(24u*3600u*1000u));
+                        1500.f,u32(24u*3600u*1000u));
                 // R62 head burst events (HeadFracture.h): only a shot's skull cap / head-in-pieces reports a sever on the head bone
                 // itself (no sever row ends there); the pieces the corpse's split makes are thrown out from the head like blast pieces
                 // (PainterDamagedFragment_impl.h launch rule, 4 s window).

@@ -37,6 +37,11 @@ static bool PainterLogLine(LPCSTR m)
 {
 	while (*m == '!' || *m == '*' || *m == '~' || *m == '#' || *m == '-' || *m == ' ' || *m == '\t')
 		++m;
+	static const char* const plain[] = {"Painter blood burst test", "Painter GPU creation", "Blood GPU ",
+		"[SHADER-BUS] lane painter_", "Shader cache source CRC mismatch for 'painter_"};
+	for (const char* text : plain)
+		if (!strncmp(m, text, strlen(text)))
+			return true;
 	if (*m != '[')
 		return false;
 	// GOYU: only BloodEngine's own wound / blood tags. The upscaler, PiP, grass and shader warm-up lines of this exe

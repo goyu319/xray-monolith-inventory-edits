@@ -805,6 +805,8 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStag
 	string_path fname;
 	xr_strcpy(fname, fRName); //. andy if (strext(fname)) *strext(fname)=0;
 	fix_texture_name(fname);
+    std::vector<u8> decalBytes;
+    std::unique_ptr<IReader> decalReader;
 	IReader* S = NULL;
 	//if (!FS.exist(fn,"$game_textures$",	fname,	".dds")	&& strstr(fname,"_bump"))	goto _BUMP_from_base;
 	if (strstr(fname, "_bump"))
@@ -858,7 +860,12 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStag
 
 _DDS:
 	{
-		S = FS.r_open(fn);
+		// Load and get header
+
+        if (!strncmp(fname,"wm\\wm_blood",11) && FS.read_cached_decal(fn,decalBytes)) {
+            decalReader.reset(new IReader(decalBytes.data(),static_cast<int>(decalBytes.size())));
+            S=decalReader.get();
+        } else S = FS.r_open(fn);
 #ifdef DEBUG
 		Msg("* Loaded: %s[%d]", fn, S->length());
 #endif // DEBUG
@@ -927,7 +934,7 @@ _DDS:
 			));
 			xr_free(swapped);
 
-			FS.r_close(S);
+			if (S!=decalReader.get()) FS.r_close(S);
 
 			// OK
 			mip_cnt = IMG.MipLevels;
@@ -995,7 +1002,7 @@ _DDS:
             PainterLeafContent::attach(pTexture2D,S->pointer(),S->length());
             PainterBloodTextureSource::remember(pTexture2D, fn, S->pointer(), S->length(), IMG, LoadInfo);
 #endif
-			FS.r_close(S);
+			if (S!=decalReader.get()) FS.r_close(S);
 			mip_cnt = IMG.MipLevels;
 			// OK
 			ret_msize = calc_texture_size(img_loaded_lod, mip_cnt, img_size);

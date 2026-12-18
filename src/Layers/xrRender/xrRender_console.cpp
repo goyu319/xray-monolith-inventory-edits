@@ -15,6 +15,7 @@ int r_blood_gpu = 1;
 // the main thread and committed atomically at a later barrier (default),
 // 2 = 1 plus an install-time byte comparison against the synchronous build.
 int r_painter_publish = 1;
+int ps_painter_wound_color = 0;
 int r_blood_gpu_create = 1;
 #endif
 
@@ -2120,6 +2121,9 @@ void xrRender_initconsole()
     CMD4(CCC_Float, "painter_fire_light_reach", &ps_painter_fire_light_reach, .5f, 2.f); // firefog: fire light reach
     CMD4(CCC_Float, "painter_fire_brightness", &ps_painter_fire_brightness, .2f, 4.f);
     CMD4(CCC_Integer, "painter_fire_quality", &ps_painter_fire_quality, 0, 2);
+    CMD4(CCC_Integer, "painter_fire_min_steps", &ps_painter_fire_min_steps, 4, 64); // finish: fire detail floor
+    CMD4(CCC_Integer, "painter_fire_screen_fill_cap", &ps_painter_fire_screen_fill_cap, 0, 1);
+    CMD4(CCC_Integer, "painter_fire_screen_fill_floor", &ps_painter_fire_screen_fill_floor, 4, 96);
     CMD4(CCC_Integer, "painter_fire_embers", &ps_painter_fire_embers, 0, 1);
     CMD4(CCC_Integer, "painter_fire_haze", &ps_painter_fire_haze, 0, 1);
     CMD4(CCC_Integer, "painter_fire_burnt", &ps_painter_fire_burnt, 0, 1);
@@ -2143,6 +2147,7 @@ void xrRender_initconsole()
     CMD1(CCC_BloodGpuStats, "r_blood_gpu_stats");
     CMD1(CCC_BloodGpuCreate, "r_blood_gpu_create");
     CMD4(CCC_Integer, "r_painter_publish", &r_painter_publish, 0, 2);
+    CMD4(CCC_Integer, "painter_wound_color", &ps_painter_wound_color, -100, 100);
     Msg("* Painter GPU creation: enabled by default; saved choice respected; restart required after changing; CPU fallback available.");
 #else
 	Msg("* Painter engine release candidate 6: CPU body-wallmark rendering on this renderer; native capture off by default (64 MiB)");

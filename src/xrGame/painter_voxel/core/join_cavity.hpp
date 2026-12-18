@@ -213,6 +213,8 @@ struct BodyBVH {
     // sparse, bit-exact form (nonzero bone entries per envelope vertex).
     struct SeedField {std::uint64_t key{};std::size_t skinCount{};std::vector<std::uint32_t> first;std::vector<std::pair<std::uint32_t,double>> entries;std::vector<char> valid;};
     std::shared_ptr<std::mutex> seedMutex=std::make_shared<std::mutex>();
+    // Memory accounting reads only published sizes. Cache builders still serialize geometry on seedMutex.
+    mutable std::atomic<std::size_t> seedBytes{0}, closureBytes{0};
     mutable std::shared_ptr<const SeedField> seedField;
     mutable std::shared_ptr<const ClosureIndex> closureIndex;
     static Vec insideRay(){return {.312371,.179319,1};}
@@ -660,7 +662,10 @@ inline std::shared_ptr<const ClosureIndex> envelopeClosureIndex(const Source&ski
         for(auto face:found->second){auto proof=boundary;const auto&f=envelope.f[face];for(unsigned k=0;k<3;++k)add(proof,f[k],f[(k+1)%3]);bool cancels=true;for(const auto&e:proof)cancels=cancels&&e.second==0;if(cancels){cancelled=true;break;}}
         if(cancelled)out->rims[rimKey].push_back(incidentKeys);
     }
-    body.closureIndex=out;return out;
+    body.closureIndex=out;
+    body.closureBytes.store(out->rims.size()*(sizeof(std::array<Quant,3>)+64)+out->rims.bucket_count()*8,
+                            std::memory_order_relaxed);
+    return out;
 }
 // Exactly originalTriangleClosureSheets(skin,envelope,tolerance).count(face)
 // for a face key of the skin patch; patchKeys is the set of patch face keys.
@@ -985,7 +990,10 @@ inline std::shared_ptr<const BodyBVH::SeedField> envelopeSeedField(const Source&
     for(std::size_t i=0;i<envelope.v.size();++i){out->first[i]=std::uint32_t(out->entries.size());
         for(unsigned b=0;b<64;++b){std::uint64_t bits;std::memcpy(&bits,&field[i][b],8);if(bits)out->entries.emplace_back(b,field[i][b]);}}
     out->first[envelope.v.size()]=std::uint32_t(out->entries.size());
-    body.seedField=out;return out;
+    body.seedField=out;
+    body.seedBytes.store(out->first.capacity()*4+out->entries.capacity()*sizeof(out->entries[0])+out->valid.capacity(),
+                         std::memory_order_relaxed);
+    return out;
 }
 std::size_t seedEnvelopeOpenings(const std::vector<Poly>&cavity,CanonicalMap&canonical,const Source&skin,const BodyBVH&body){
     // A query-only cap closes authored coat hems, eye sockets and similar

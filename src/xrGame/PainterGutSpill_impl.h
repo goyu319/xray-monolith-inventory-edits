@@ -4,6 +4,11 @@
 #include <cmath>
 #include "painter_voxel/GoreControls.h"
 #include "../xrphysics/ExtendedGeom.h"
+#include "../xrphysics/PHElement.h"
+#include "../xrphysics/IPHWorld.h"
+#include "ParticlesObject.h"
+#include "GamePersistent.h"
+#include "PainterGutSpillGuard.h"
 namespace painter_gut_spill {
 struct Part {CPhysicsShellHolder* obj=nullptr;xr_vector<u16> bones; // the bones the part holds (its elements and posed bones)
     bool holds(u16 b)const{return b!=BI_NONE&&std::find(bones.begin(),bones.end(),b)!=bones.end();}};
@@ -33,6 +38,14 @@ struct Pending {
 struct Live {
     u16 id=u16(-1),host=u16(-1),host_bone=BI_NONE;IPHTether* tether[2]={nullptr,nullptr};u16 endpoint[2]={BI_NONE,BI_NONE};
     Fvector local_anchor[2];CPhysicsShell* host_shell=nullptr;float mouth_radius=.03f;u32 born=0;
+    CPhysicsSkeletonObject* rope_identity=nullptr;
+    CPhysicsShellHolder* host_identity=nullptr;
+    CPhysicsShell* rope_shell=nullptr;
+    motion::Link links[motion::max_links];
+    u16 bones[motion::max_links];
+    unsigned count=0;
+    float length=0.f;
+    Fvector last_center{};
 };
 struct Wound {
     u16 bone=BI_NONE;Fvector point{},normal{};u32 time=0,count=1;bool used=false;
@@ -65,10 +78,155 @@ constexpr float rope_w_limit=40.f;
 // axis at a 0.02 s step (the element default .05 overshoots a link's inertia hundreds of times).
 inline float air_w(const Variant& v){return .3f*v.mass*.5f*v.radius*v.radius/.02f;}
 inline void release(Live& l){for(auto*& t:l.tether)if(t)phtether_destroy(t);}
-inline void retire_oldest(){
-    auto& l=live.front();release(l);
-    if(auto* o=smart_cast<CGameObject*>(Level().Objects.net_Find(l.id)))if(!o->getDestroy())o->DestroyObject();
-    live.pop_front();}
+using LiveIterator=std::deque<Live>::iterator;
+
+inline dBodyID body_for(CPhysicsElement* element)
+{
+    return element ? static_cast<CPHElement*>(element)->get_body() : nullptr;
+}
+
+inline motion::Sample sample(dBodyID body)
+{
+    motion::Sample s;
+    const auto p=dBodyGetPosition(body),v=dBodyGetLinearVel(body),w=dBodyGetAngularVel(body);
+    s.position.set(p[0],p[1],p[2]);
+    s.linear.set(v[0],v[1],v[2]);
+    s.spin.set(w[0],w[1],w[2]);
+    const auto q=dBodyGetQuaternion(body);
+    std::copy_n(q,4,s.orientation);
+    return s;
+}
+
+inline bool capture_links(Live& l,CPhysicsShell& shell,IKinematics& k)
+{
+    l.count=shell.get_ElementsNumber();
+    if(!l.count||l.count>motion::max_links)return false;
+    motion::Sample samples[motion::max_links];
+    for(unsigned i=0;i<l.count;++i){
+        auto* element=shell.get_ElementByStoreOrder(u16(i));
+        const auto body=body_for(element);
+        if(!body||element->m_SelfID>=k.LL_BoneCount())return false;
+        l.bones[i]=element->m_SelfID;
+        samples[i]=sample(body);
+        if(!motion::valid_pose(samples[i])||!motion::in_level(samples[i].position,Level().ObjectSpace.GetBoundingVolume()))return false;
+    }
+    for(unsigned i=0;i<l.count;++i){
+        const u16 parent=k.LL_GetData(l.bones[i]).GetParentID();
+        if(parent==BI_NONE)continue;
+        const auto it=std::find(l.bones,l.bones+l.count,parent);
+        if(it==l.bones+l.count||it==l.bones+i)return false;
+        auto& link=l.links[i];
+        link.parent=unsigned(it-l.bones);
+        link.rest=samples[i].position.distance_to(samples[link.parent].position);
+        l.length+=link.rest;
+    }
+    if(!std::isfinite(l.length)||l.length<=0.f)return false;
+    l.last_center=motion::center(samples,l.count);
+    return true;
+}
+
+inline CPhysicsSkeletonObject* live_rope(const Live& l)
+{
+    auto* object=Level().Objects.net_Find(l.id);
+    return object==l.rope_identity ? l.rope_identity : nullptr;
+}
+
+inline const char* check(Live& l,CPhysicsShell& shell)
+{
+    if(&shell!=l.rope_shell||shell.get_ElementsNumber()!=l.count)return "shell_changed";
+    motion::Sample samples[motion::max_links];
+    for(unsigned i=0;i<l.count;++i){
+        auto* element=shell.get_ElementByStoreOrder(u16(i));
+        const auto body=body_for(element);
+        if(!body||element->m_SelfID!=l.bones[i])return "shell_changed";
+        samples[i]=sample(body);
+    }
+    Fvector host_position;
+    const Fvector* host_center=nullptr;
+    auto* host=smart_cast<CPhysicsShellHolder*>(Level().Objects.net_Find(l.host));
+    if(host&&host==l.host_identity&&!host->getDestroy()&&host->PPhysicsShell()==l.host_shell){
+        if(const auto body=body_for(l.host_shell->get_Element(l.host_bone))){
+            const auto p=dBodyGetPosition(body);
+            host_position.set(p[0],p[1],p[2]);
+            if(finite(host_position))host_center=&host_position;
+        }
+    }
+    const bool attached=(l.tether[0]&&l.tether[0]->Alive())||(l.tether[1]&&l.tether[1]->Alive());
+    switch(motion::fault(l.links,samples,l.count,l.length,Level().ObjectSpace.GetBoundingVolume(),host_center,attached)){
+    case motion::Fault::NonFinite: return "nonfinite";
+    case motion::Fault::OutsideLevel: return "outside_level";
+    case motion::Fault::LinkStretch: return "link_stretch";
+    case motion::Fault::LinkSpeed: return "link_speed";
+    case motion::Fault::LinkSpin: return "link_spin";
+    case motion::Fault::RopeSpan: return "rope_span";
+    case motion::Fault::HostDistance: return "host_distance";
+    case motion::Fault::None: break;
+    }
+    l.last_center=motion::center(samples,l.count);
+    return nullptr;
+}
+
+// Disabling the shell snapshots its ODE positions and rotations. Repair corrupt
+// pose data in this retiring shell before either teardown or tether wake-up.
+inline void park_invalid_links(CPhysicsShell& shell,const Fvector& safe)
+{
+    for(u16 i=0;i<shell.get_ElementsNumber();++i){
+        const auto body=body_for(shell.get_ElementByStoreOrder(i));
+        if(!body)continue;
+        const auto s=sample(body);
+        if(!motion::valid_orientation(s)){
+            const dQuaternion identity={1,0,0,0};
+            dBodySetQuaternion(body,identity);
+        }
+        if(!motion::in_level(s.position,Level().ObjectSpace.GetBoundingVolume()))
+            dBodySetPosition(body,safe.x,safe.y,safe.z);
+        if(!finite(s.linear))dBodySetLinearVel(body,0,0,0);
+        if(!finite(s.spin))dBodySetAngularVel(body,0,0,0);
+    }
+}
+
+inline void blast_particles(const Fvector& position)
+{
+    constexpr auto name="srbd\\srbd_hit_flesh_00";
+    if(g_dedicated_server||!FS.exist("$game_particles$","srbd\\srbd_hit_flesh_00.pg"))return;
+    auto effect=Particles::Details::Create(name,TRUE);
+    Fmatrix place;
+    place.identity();
+    place.c=position;
+    effect->UpdateParent(place,Fvector().set(0,0,0));
+    GamePersistent().ps_needtoplay.push_back(effect);
+}
+
+inline LiveIterator retire(LiveIterator it,const char* reason,bool blast=false)
+{
+    auto& l=*it;
+    auto* rope=live_rope(l);
+    const Fvector position=l.last_center;
+    const u16 id=l.id;
+    if(rope&&!rope->getDestroy()){
+        rope->setVisible(FALSE);
+        rope->setEnabled(FALSE);
+        if(auto* shell=rope->PPhysicsShell()){
+            shell->DisableCollision();
+            park_invalid_links(*shell,position);
+            release(l);
+            shell->Disable();
+        }
+    }
+    release(l);
+    const auto next=live.erase(it);
+    if(rope&&!rope->getDestroy()){
+        if(blast)blast_particles(position);
+        Msg("[painter_gut_spill] rope=%u phase=retired reason=%s",unsigned(id),reason);
+        rope->DestroyObject();
+    }
+    return next;
+}
+
+inline void retire_oldest()
+{
+    retire(live.begin(),"capacity");
+}
 inline void purge(){const u32 now=Device.dwTimeGlobal;
     for(auto& l:live)for(auto*& t:l.tether)if(t&&!t->Alive())phtether_destroy(t);
     for(auto it=pending.begin();it!=pending.end();)if(now-it->second.at>10000)it=pending.erase(it);else ++it;
@@ -274,8 +432,10 @@ inline bool end_spawn(CPhysicsSkeletonObject& rope){
     Fvector w;hs->get_AngularVel(w);
     for(u16 i=0;i<shell->get_ElementsNumber();++i){CPhysicsElement* e=shell->get_ElementByStoreOrder(i);Fmatrix m;e->GetGlobalTransformDynamic(&m);
         Fvector vel;he->GetPointVel(vel,m.c);e->set_LinearVel(vel);e->set_AngularVel(w);}
-    shell->Enable();
     Live l;l.id=rope.ID();l.host=p.host;l.host_bone=p.host_bone;l.host_shell=hs;l.mouth_radius=p.mouth_radius;l.born=Device.dwTimeGlobal;
+    l.rope_identity=&rope;l.host_identity=host;l.rope_shell=shell;
+    if(!capture_links(l,*shell,*k))return false;
+    shell->Enable();
     l.endpoint[0]=root;l.endpoint[1]=v.loop?last:BI_NONE;
     Fmatrix host_world,host_inverse;he->GetGlobalTransformDynamic(&host_world);host_inverse.invert(host_world);
     const Fvector start=rope.XFORM().c;host_inverse.transform_tiny(l.local_anchor[0],start);
@@ -307,8 +467,41 @@ inline bool end_spawn(CPhysicsSkeletonObject& rope){
         unsigned(l.tether[0]!=nullptr)+unsigned(l.tether[1]!=nullptr),v.loop?2u:1u,unsigned(p.wound),Device.dwTimeGlobal-p.at);
     return true;
 }
+// Frame-thread sweep before object updates and visibility collection. It also
+// checks ropes skipped by the object's distance-based update scheduling.
+void update_live()
+{
+    using namespace detail;
+    if(live.empty()||physics_world()->Processing())return;
+    for(auto it=live.begin();it!=live.end();){
+        auto* rope=live_rope(*it);
+        if(!rope||rope->getDestroy()||rope->object_removed()){
+            release(*it);
+            it=live.erase(it);
+            continue;
+        }
+        auto* shell=rope->PPhysicsShell();
+        if(const char* reason=shell?check(*it,*shell):"shell_gone")it=retire(it,reason);
+        else ++it;
+    }
+}
+
+inline bool blast_hit(CPhysicsSkeletonObject& rope,const SHit& hit)
+{
+    using namespace detail;
+    if(rope.object_removed()||rope.getDestroy())return true;
+    if(hit.hit_type!=ALife::eHitTypeExplosion&&
+        (hit.hit_type!=ALife::eHitTypeFireWound||!painter_explosions::fragment(hit,rope)))return false;
+    const auto it=std::find_if(live.begin(),live.end(),[&](const Live& l){
+        return l.id==rope.ID()&&l.rope_identity==&rope;
+    });
+    if(it==live.end())return false;
+    retire(it,"blast",true);
+    return true;
+}
+
 inline void gone(CPhysicsSkeletonObject& rope){
     using namespace detail;spawning.erase(rope.ID());
-    for(auto it=live.begin();it!=live.end();++it)if(it->id==rope.ID()){release(*it);live.erase(it);break;}
+    for(auto it=live.begin();it!=live.end();++it)if(it->id==rope.ID()&&it->rope_identity==&rope){release(*it);live.erase(it);break;}
 }
 }

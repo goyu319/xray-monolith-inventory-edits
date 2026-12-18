@@ -342,6 +342,40 @@ static void *lua_alloc		(void *ud, void *ptr, size_t osize, size_t nsize) {
 // export
 extern int luaopen_lua_extensions(lua_State* L, bool IsDebug = false);
 
+#ifdef USE_DX11
+// The registry holds the exact function the certified recipe installed. A
+// different section loader or material override cannot inherit this result.
+static char painterBloodWallmarkRecipeKey;
+
+bool CResourceManager::PainterBloodWallmarkBaseOnly()
+{
+	// the shader Lua state is used under compileGuard (_lua_Create, _lua_HasShader)
+	xrCriticalSectionGuard guard(compileGuard);
+	if (!LSVM || !RImplementation.o.ssfx_blood) return false;
+	const char* material = "effects_wallmark_blood";
+	if (!Script::bfGetNamespaceTable(LSVM, material)) return false;
+	// Any extra function can supply a material pass in another renderer build.
+	lua_pushnil(LSVM);
+	while (lua_next(LSVM, -2))
+	{
+		if (lua_isfunction(LSVM, -1) && (lua_type(LSVM, -2) != LUA_TSTRING ||
+		    xr_strcmp(lua_tostring(LSVM, -2), "normal") != 0))
+		{
+			lua_pop(LSVM, 3);
+			return false;
+		}
+		lua_pop(LSVM, 1);
+	}
+	lua_pushliteral(LSVM, "normal");
+	lua_rawget(LSVM, -2);
+	lua_pushlightuserdata(LSVM, &painterBloodWallmarkRecipeKey);
+	lua_rawget(LSVM, LUA_REGISTRYINDEX);
+	const bool known = lua_isfunction(LSVM, -2) && lua_rawequal(LSVM, -2, -1);
+	lua_pop(LSVM, 3);
+	return known;
+}
+#endif
+
 void CResourceManager::LS_Load()
 {
 #ifdef USE_GSC_MEM_ALLOC
@@ -495,7 +529,20 @@ void CResourceManager::LS_Load()
 		FS.update_path(fn, "$game_shaders$", fn);
 		try
 		{
+#ifdef USE_DX11
+			u64 recipeHash = 0;
+			u64* checkRecipe = xr_strcmp(namesp, "effects_wallmark_blood") == 0 ? &recipeHash : nullptr;
+			if (Script::bfLoadFileIntoNamespace(LSVM, fn, namesp, true, checkRecipe) &&
+			    checkRecipe && recipeHash == 0x09b3b91d6d501630ull && Script::bfGetNamespaceTable(LSVM, namesp))
+			{
+				lua_pushlightuserdata(LSVM, &painterBloodWallmarkRecipeKey);
+				lua_getfield(LSVM, -2, "normal");
+				lua_rawset(LSVM, LUA_REGISTRYINDEX);
+				lua_pop(LSVM, 1);
+			}
+#else
 			Script::bfLoadFileIntoNamespace(LSVM, fn, namesp, true);
+#endif
 		}
 		catch (...)
 		{

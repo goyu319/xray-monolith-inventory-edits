@@ -48,6 +48,7 @@
 #include "ui\UITaskWnd.h"
 #include "ui\UIMapWnd.h"
 #include "raypick.h"
+#include "PainterBloodNormalSamples.h"
 #include "../xrcdb/xr_collide_defs.h"
 #include "../xrEngine/Rain.h"
 #include "Level_Bullet_Manager.h"
@@ -61,6 +62,7 @@
 #include "script_ini_file.h"
 #include "EffectorBobbing.h"
 #include "LevelDebugScript.h"
+#include "CharacterPhysicsSupport.h"
 #include "script_attachment_manager.h"
 
 #include "ui\UIPdaMsgListItem.h"
@@ -295,10 +297,20 @@ static LPCSTR painter_anim_debug(u16 id)
         s->character_ik_controller() ? 1 : 0, view ? 1 : 0, Device.vCameraPosition.distance_to(s->Position()));
     return out;
 }
+extern bool painter_voxel_catalog_has_key(LPCSTR visual_key);
 extern bool painter_voxel_live_bind(u16 id);
 extern bool painter_voxel_live_bind_target(u16 id);
 extern bool painter_voxel_live_unbind(u16 id);
 extern int painter_voxel_live_state(u16 id);
+extern void painter_death_stumble_ready();
+static bool painter_death_stumble_owned(CScriptGameObject* script)
+{
+	if (!script)
+		return false;
+	auto* object = script->object().cast_entity_alive();
+	auto* support = object ? object->character_physics_support() : nullptr;
+	return support && support->PainterOwnsDeathStumble();
+}
 extern bool painter_fragment_ignore_source(u16 fragment_id, u16 source_id); // bodyjitter: PainterVoxelLive_impl.h
 
 extern ENGINE_API float ps_r2_sun_shafts_min;
@@ -2970,6 +2982,17 @@ void actor_set_safemode(bool status)
 	}
 }
 
+void painter_prefetch_decal_files(LPCSTR names)
+{
+    FS.request_decal_read_ahead(names);
+}
+LPCSTR painter_decal_read_ahead_status(){return FS.decal_read_ahead_status();}
+
+bool painter_blood_wallmark_base_only()
+{
+	return Device.m_pRender && Device.m_pRender->PainterBloodWallmarkBaseOnly();
+}
+
 void prefetch_texture(LPCSTR name)
 {
 	Device.m_pRender->ResourcesPrefetchCreateTexture( name );
@@ -3004,6 +3027,19 @@ bool ray_pick(const Fvector& start, const Fvector& dir, float range, collide::rq
 	}
 	else
 		return false;
+}
+
+// Private blood receiver queries have zero position offset and equal cast/contact ranges.
+static float painter_blood_center_pick(CRayPick& ray, const Fvector& origin, const Fvector& direction,
+                                      bool world, Fvector& point)
+{
+    ray.start_position = origin;
+    ray.direction = direction;
+    if (!(world ? ray.query_blood_static() : ray.query()))
+        return -1.f;
+    const float distance = ray.get_distance();
+    point.set(direction).mul(distance).add(origin);
+    return distance;
 }
 
 CScriptGameObject* get_view_entity_script()
@@ -3692,10 +3728,13 @@ void CLevel::script_register(lua_State* L)
         def("painter_fire_enabled", &painter_world_fire_enabled),
         def("painter_fire_master_stamp", &painter_world_fire_stamp),
         def("painter_body_burn_enabled", &painter_body_burning_enabled),
+        def("painter_voxel_catalog_has_key", &painter_voxel_catalog_has_key),
         def("painter_voxel_live_bind", &painter_voxel_live_bind),
         def("painter_voxel_live_bind_target", &painter_voxel_live_bind_target),
         def("painter_voxel_live_unbind", &painter_voxel_live_unbind),
         def("painter_voxel_live_state", &painter_voxel_live_state),
+        def("painter_death_stumble_ready", &painter_death_stumble_ready),
+        def("painter_death_stumble_owned", &painter_death_stumble_owned),
         def("painter_fragment_ignore_source", &painter_fragment_ignore_source), // bodyjitter
 			//Alundaio: Extend level namespace exports
 #ifdef NAMESPACE_LEVEL_EXPORTS
@@ -3890,6 +3929,9 @@ void CLevel::script_register(lua_State* L)
 
 			def("game_id", &GameID),
 			def("ray_pick", &ray_pick),
+			def("painter_blood_center_pick", &painter_blood_center_pick),
+			def("painter_blood_normal_samples", &painter_blood_normal::query),
+			def("painter_blood_normal_origins", &painter_blood_normal::sample_origins),
 
 			def("press_action", &LevelPressAction),
 			def("release_action", &LevelReleaseAction),
@@ -3935,6 +3977,7 @@ void CLevel::script_register(lua_State* L)
 		.def("set_flags", &CRayPick::set_flags)
 		.def("set_ignore_object", &CRayPick::set_ignore_object)
 		.def("query", &CRayPick::query)
+		.def("query_blood_static", &CRayPick::query_blood_static)
 		.def("get_result", &CRayPick::get_result)
 		.def("get_object", &CRayPick::get_object)
 		.def("get_distance", &CRayPick::get_distance)
@@ -4121,6 +4164,9 @@ void CLevel::script_register(lua_State* L)
 		def("actor_weapon_lowered", actor_safemode),
 		def("actor_lower_weapon", actor_set_safemode),
 		def("prefetch_texture", prefetch_texture),
+		def("painter_decal_read_ahead_status",painter_decal_read_ahead_status),
+		def("painter_prefetch_decal_files",painter_prefetch_decal_files),
+		def("painter_blood_wallmark_base_only", painter_blood_wallmark_base_only),
 		def("prefetch_model", prefetch_model),
 		def("model_prefetched", model_prefetched),
 		def("get_visual_userdata", GetVisualUserdata),

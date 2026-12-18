@@ -156,6 +156,7 @@ struct CRayPick
 
 	bool query();
 	Fvector get_multiply_add();
+	bool query_blood_static();
 	Fvector get_normal();
 
 	IC script_rq_result get_result() { return result; };

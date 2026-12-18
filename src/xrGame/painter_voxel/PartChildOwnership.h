@@ -24,7 +24,8 @@ inline void require(bool condition, const char* reason) {
 inline const char* validate_part_packets(
     const std::vector<gfy_packed::Mesh>& packed_parts,
     const std::vector<Role>& original_roles,
-    const std::vector<std::vector<Decision>>& decisions_by_part) noexcept {
+    const std::vector<std::vector<Decision>>& decisions_by_part,
+    const gfy_packed::Mesh* shared_stump=nullptr) noexcept {
     const auto count=original_roles.size();
     if(!count||count>=gfy_packed::max_child_slots)return "original_child_count";
     if(packed_parts.empty()||packed_parts.size()!=decisions_by_part.size())
@@ -37,7 +38,8 @@ inline const char* validate_part_packets(
         std::array<const gfy_packed::Child*,gfy_packed::max_child_slots> original{};
         std::array<bool,gfy_packed::max_child_slots> occupied{},seen{};
         std::size_t highest=count-1;
-        for(const auto& child:packed_parts[part].children){
+        const auto& mesh=(part==0 && shared_stump)?*shared_stump:packed_parts[part];
+        for(const auto& child:mesh.children){
             const auto slot=child.child_index;
             if(slot>=gfy_packed::max_child_slots)return "packed_slot_range";
             if(child.material_source_child>=count)return "material_source_range";
@@ -79,6 +81,7 @@ inline const char* validate_part_packets(
                 if(++accessory_owners[slot]>1)return "accessory_owned_twice";
                 break;
             case Action::RemoveOriginal:
+                if(part==0 && shared_stump && !child)return "unfinished_stump_packet";
                 if(child&&(!child->vertices.empty()||!child->indices.empty()))
                     return "removed_child_has_geometry";
                 break;
@@ -108,7 +111,8 @@ template <class Parts>
 inline std::vector<gfy_packed::Mesh> build_part_packets_from(
     Parts&& packed_parts,
     const std::vector<Role>& original_roles,
-    const std::vector<std::vector<Decision>>& decisions_by_part)
+    const std::vector<std::vector<Decision>>& decisions_by_part,
+    const gfy_packed::Mesh* shared_stump=nullptr)
 {
     const auto original_count = original_roles.size();
     require(original_count > 0 && original_count < gfy_packed::max_child_slots,
@@ -127,7 +131,8 @@ inline std::vector<gfy_packed::Mesh> build_part_packets_from(
         std::vector<const gfy_packed::Child*> original(original_count, nullptr);
         std::vector<bool> occupied(gfy_packed::max_child_slots, false);
         std::size_t highest = original_count - 1;
-        for (const auto& child : packed_parts[part].children) {
+        const auto& mesh=(part==0 && shared_stump)?*shared_stump:packed_parts[part];
+        for (const auto& child : mesh.children) {
             require(child.child_index < gfy_packed::max_child_slots, "packed_slot_range");
             require(child.material_source_child < original_count, "material_source_range");
             require(!occupied[child.child_index], "duplicate_packed_slot");
@@ -186,6 +191,7 @@ inline std::vector<gfy_packed::Mesh> build_part_packets_from(
     for (std::size_t part = 0; part < output.size(); ++part)
         for (std::size_t slot = 0; slot < original_count; ++slot)
             if (add_removal[part][slot]) {
+                require(part!=0 || !shared_stump, "unfinished_stump_packet");
                 gfy_packed::Child empty;
                 empty.child_index = static_cast<std::uint16_t>(slot);
                 empty.material_source_child = static_cast<std::uint16_t>(slot);

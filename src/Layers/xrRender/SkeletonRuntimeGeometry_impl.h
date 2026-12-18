@@ -994,13 +994,14 @@ bool CKinematics::LL_PrepareStagedRuntimeGeometry(IRuntimeGeometryStage* handle,
         }catch(...){}
     }
     RuntimeShaderReuse reuse;reuse.seed(m_runtime_geometry,&originals);
+    ref_geom packet_geometry;
     xr_vector<CSkeletonX_ST*> adopted(count,nullptr);
     for(auto& child:stage->children){
         if(child->remove_surface){next->children[child->child_index]=nullptr;removed[child->child_index]=1;continue;}
         auto* material=fast_dynamic_cast<dxRender_Visual*>(originals[child->material_source_child]);
         if(!material)return finish(reject("material_visual_type"));
         std::unique_ptr<CSkeletonX_ST> skin(new CSkeletonX_ST());
-        if(!skin->AdoptRuntime(*child,this,*material,reuse))return finish(reject("child_build_see_child_reason"));
+        if(!skin->AdoptRuntime(*child,this,*material,reuse,packet_geometry))return finish(reject("child_build_see_child_reason"));
 #if RENDER==R_R4
         // A staged child copied this exact packet's original_faces in AdoptRuntime.
         // Associate its new immutable copy with the finished GPU table at adoption.

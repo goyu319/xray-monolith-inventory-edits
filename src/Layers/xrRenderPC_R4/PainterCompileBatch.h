@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "PainterSurfaceSelector.h"
+#include "PainterCompileWait.h"
 namespace painter_compile_batch {
 using Blob = std::shared_ptr<ID3DBlob>;
 inline Blob own(ID3DBlob* p) { return Blob(p, [](ID3DBlob* b) { if (b) b->Release(); }); }
@@ -76,6 +77,8 @@ struct Job {
     std::string ordinaryPath;
     bool requiresRendererCompiler() const {return torn.ready() || burnedTorn.ready() || burnedShadow.ready() || exterior.entry!=nullptr;}
     HRESULT status=E_PENDING;
+    bool published=false;
+    const char* route="unselected";
 };
 struct Batch {
     IncludeStore includes;
@@ -111,40 +114,56 @@ struct Batch {
     void compile(Job& j) {
         if (j.status!=E_PENDING) return;
         if(j.burnedTorn.ready()) {
+            j.route="burn_link";
             ID3DBlob* value=nullptr;
             if (painter_burn_tear_link::make(j.burnedTorn,j.flags,&value)) {
                 j.code=own(value);j.status=S_OK;return;
             }
-            j.path=j.ordinaryPath;
+            j.route="whole_after_burn_link_refusal";j.path=j.ordinaryPath;
         }
         if(j.burnedShadow.ready()) {
+            j.route="shadow_link";
             ID3DBlob* value=nullptr;
             if (painter_shadow_cast::make(j.burnedShadow,j.flags,&value)) {
                 j.code=own(value);j.status=S_OK;return;
             }
-            j.path=j.ordinaryPath;
+            j.route="whole_after_shadow_link_refusal";j.path=j.ordinaryPath;
         }
         if(j.exterior.entry) {
+            j.route="exterior";
             ID3DBlob* value=nullptr;
             if(SUCCEEDED(painter_surface_selector::compile(j.exterior,&value))){
                 j.code=own(value);j.status=S_OK;return;
             }
-            j.path=j.ordinaryPath;
+            j.route="whole_after_exterior_refusal";j.path=j.ordinaryPath;
         }
         std::vector<D3D_SHADER_MACRO> defs; defs.reserve(j.defs.size()+1);
         for (const auto& d:j.defs) defs.push_back({d.name.c_str(),d.hasValue?d.value.c_str():nullptr});
         defs.push_back({nullptr,nullptr});
         ID3DBlob *code=nullptr,*message=nullptr;
         if (j.torn.ready() && painter_tear_link::make(j.torn,j.flags,&code)) {
+            j.route="tear_link";
             j.code=own(code);
             j.status=S_OK;
             return;
         }
+        if(!strcmp(j.route,"unselected"))j.route="whole_source";
         j.status=D3DCompile(j.source.data(),j.source.size(),"",defs.data(),&includes,
             j.entry.c_str(),j.target.c_str(),j.flags,0,&code,&message);
         j.code=own(code); auto error=own(message);
         if (SUCCEEDED(j.status) && (!code || !dxbc(code->GetBufferPointer(),code->GetBufferSize()))) j.status=E_FAIL;
         if (FAILED(j.status)) j.error=error?static_cast<const char*>(error->GetBufferPointer()):"invalid shader bytecode";
+    }
+    template<class Complete,class Poll>
+    unsigned runResponsive(unsigned available,Complete complete,Poll poll) {
+        std::vector<size_t> pending;
+        for(size_t i=0;i<jobs.size();++i)if(jobs[i].status==E_PENDING)pending.push_back(i);
+        if(pending.empty())return 0;
+        const size_t libraries=tornParts.size();
+        return painter_compile_wait::run(libraries+pending.size(),available,[&](size_t task){
+            if(task<libraries){auto& p=tornParts[task];p.first->compile(p.second);}
+            else compile(jobs[pending[task-libraries]]);
+        },[&](size_t task){if(task>=libraries)complete(jobs[pending[task-libraries]]);},poll);
     }
     unsigned run(unsigned available) {
         if (jobs.empty()) return 0;

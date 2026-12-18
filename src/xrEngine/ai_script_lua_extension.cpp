@@ -280,7 +280,7 @@ bool Script::bfLoadBuffer(CLuaVirtualMachine* tpLuaVM, LPCSTR caBuffer, size_t t
 	return (true);
 }
 
-bool bfDoFile(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNameSpaceName, bool bCall)
+bool bfDoFile(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNameSpaceName, bool bCall, u64* effectiveSourceHash)
 {
 	string_path l_caLuaFileName;
 	IReader* l_tpFileReader = FS.r_open(caScriptName);
@@ -294,6 +294,14 @@ bool bfDoFile(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNameSpa
 			FS.r_close(l_tpFileReader);
 			l_tpFileReader = xr_new<IReader>(const_cast<void*>(edited), int(editedSize));
 		}
+	}
+	if (effectiveSourceHash)
+	{
+		const u8* bytes = static_cast<const u8*>(l_tpFileReader->pointer());
+		u64 hash = 14695981039346656037ull;
+		for (size_t i = 0; i < l_tpFileReader->length(); ++i)
+			hash = (hash ^ bytes[i]) * 1099511628211ull;
+		*effectiveSourceHash = hash;
 	}
 	strconcat(sizeof(l_caLuaFileName), l_caLuaFileName, "@", caScriptName);
 
@@ -368,10 +376,16 @@ void vfSetNamespace(CLuaVirtualMachine* tpLuaVM)
 bool Script::bfLoadFileIntoNamespace(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNamespaceName,
                                      bool bCall)
 {
+	return bfLoadFileIntoNamespace(tpLuaVM, caScriptName, caNamespaceName, bCall, nullptr);
+}
+
+bool Script::bfLoadFileIntoNamespace(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNamespaceName,
+                                     bool bCall, u64* effectiveSourceHash)
+{
 	if (!bfCreateNamespaceTable(tpLuaVM, caNamespaceName))
 		return (false);
 	vfCopyGlobals(tpLuaVM);
-	if (!bfDoFile(tpLuaVM, caScriptName, caNamespaceName, bCall))
+	if (!bfDoFile(tpLuaVM, caScriptName, caNamespaceName, bCall, effectiveSourceHash))
 		return (false);
 	vfSetNamespace(tpLuaVM);
 	return (true);

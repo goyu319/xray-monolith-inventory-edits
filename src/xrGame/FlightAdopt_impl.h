@@ -27,17 +27,31 @@ bool poll_detail_impl(Owner& entry) {
         if(piece==exact->pieces.end()||!piece->seed||piece->component==exact->source_component){
             ++state.validationFailures;state.retry(now,"component",entry.object->ID());return state.phase==Phase::Waiting;
         }
-        std::vector<Mesh> raw{piece->mesh};
-        std::vector<std::vector<part_child_ownership::Decision>> plan{member.plan};
-        if(const char* issue=part_child_ownership::validate_part_packets(raw,member.roles,plan)){
-            ++state.validationFailures;state.retry(now,issue,entry.object->ID());return state.phase==Phase::Waiting;
+        std::shared_ptr<const Mesh> canonical;
+        // Exact-backed flight launched from this same seed and its validated packet.
+        // A retried exact job or a genuine coarse preview supplies a different seed.
+        if(exact->flight_exact_backed && piece->seed==entry.seed && entry.birth){
+            canonical=entry.birth;
+        }else{
+            std::vector<Mesh> raw;raw.emplace_back(piece->mesh);
+            std::vector<std::vector<part_child_ownership::Decision>> plan{member.plan};
+            if(const char* issue=part_child_ownership::validate_part_packets(raw,member.roles,plan)){
+                ++state.validationFailures;state.retry(now,issue,entry.object->ID());return state.phase==Phase::Waiting;
+            }
+            auto packets=part_child_ownership::build_part_packets(std::move(raw),member.roles,plan);
+            auto prepared=std::make_shared<Mesh>(std::move(packets.front()));
+            restamp(*prepared,entry.identity.spawn_cookie,0,entry.first_revision);
+            canonical=std::move(prepared);
         }
-        auto packets=part_child_ownership::build_part_packets(std::move(raw),member.roles,plan);
-        auto canonical=std::make_shared<Mesh>(std::move(packets.front()));
-        restamp(*canonical,entry.identity.spawn_cookie,0,entry.first_revision);
         // The later draw publication must witness the live display generation.
-        auto display=std::make_shared<Mesh>(*canonical);
-        restamp(*display,entry.identity.spawn_cookie,entry.geometry,entry.first_revision);
+        std::shared_ptr<const Mesh> display=canonical;
+        // Only these two fields contain display-generation identities. With neither
+        // present the canonical packet is already the exact display packet.
+        if(canonical->analytic_channels || canonical->skin_ownership){
+            auto stamped=std::make_shared<Mesh>(*canonical);
+            restamp(*stamped,entry.identity.spawn_cookie,entry.geometry,entry.first_revision);
+            display=std::move(stamped);
+        }
         if(!entry.session->finish_flight_birth(entry.seed,piece->seed,canonical,entry.geometry,entry.first_revision)){
             ++state.validationFailures;state.retry(now,"canonical_session",entry.object->ID());return state.phase==Phase::Waiting;
         }

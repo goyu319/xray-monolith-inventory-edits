@@ -72,6 +72,8 @@ extern	BOOL death_anim_debug;
 
 #include "../xrEngine/device.h"
 #include "../Include/xrRender/PainterLogVerbose.h"
+#include "PainterDeathStumbleRuntime.h"
+#include "DeathStumbleEntryPose.h"
 
 #define USE_SMART_HITS
 #define USE_IK
@@ -945,6 +947,8 @@ CCharacterPhysicsSupport::CCharacterPhysicsSupport(EType atype, CEntityAlive* ae
 
 void CCharacterPhysicsSupport::SetRemoved()
 {
+	m_death_stumble_fatal_hit.reset();
+	m_death_stumble_entry_pose.reset();
 	if (painter_alive_reference_target == this) painter_cancel_alive_reference();
 #ifdef PAINTER_ACTIVE_RAGDOLL_NATIVE
 	m_active_ragdoll_controller.detach();
@@ -1001,6 +1005,9 @@ void CCharacterPhysicsSupport::update_interactive_anims()
 void CCharacterPhysicsSupport::in_NetSpawn(CSE_Abstract* e)
 {
 	m_sv_hit = SHit();
+	m_death_stumble_fatal_hit.reset();
+	m_death_stumble_entry_pose.reset();
+	m_death_stumble_owned = false;
 	if (m_EntityAlife.use_simplified_visual())
 	{
 		m_flags.set(fl_death_anim_on, TRUE);
@@ -1167,6 +1174,8 @@ void CCharacterPhysicsSupport::destroy_imotion()
 
 void CCharacterPhysicsSupport::in_NetDestroy()
 {
+	m_death_stumble_fatal_hit.reset();
+	m_death_stumble_entry_pose.reset();
     painter_piece_continuation::forget(m_EntityAlife);
     painter_arm_pose_owner_gone(m_EntityAlife);
 	if (painter_alive_reference_target == this) painter_cancel_alive_reference();
@@ -1285,6 +1294,12 @@ bool is_similar(const Fmatrix& m0, const Fmatrix& m1, float param)
 //	virtual	bool	operator () ( float dt, IKinematicsAnimated& k ){return false;}
 //} tracks_disable_update;
 
+void painter_death_stumble_ready()
+{
+	stumble_lua_ready = true;
+}
+
+extern XRCORE_API int g_painter_log;
 void CCharacterPhysicsSupport::KillHit(SHit& H)
 {
 #ifdef	DEBUG
@@ -1307,14 +1322,53 @@ void CCharacterPhysicsSupport::KillHit(SHit& H)
 	Fvector velocity;
 	Fvector death_position;
 
+	// Capture grounding before CreateShell destroys the movement body.
+	const bool try_stumble = painter_death_stumble && stumble_lua_ready &&
+		H.painter_death_stumble_fatal && m_eType == etStalker && IsGameTypeSingle() &&
+		!m_EntityAlife.g_Alive() && stumble_hit_type(H.type()) &&
+		Device.vCameraPosition.distance_to_sqr(start) <= 45.f * 45.f
+#ifdef PAINTER_ACTIVE_RAGDOLL_NATIVE
+		&& !painter_native_ragdoll && !painter_balance_test_enabled
+#endif
+		;
+	const bool grounded = try_stumble && m_PhysicMovementControl->CharacterExist() &&
+		m_PhysicMovementControl->Environment() == CPHMovementControl::peOnGround;
 	CreateShell(H.who, death_position, velocity);
 	//ActivateShell( H.who );
 
 	//	if(Type() == etStalker && xr_strcmp(dbg_stalker_death_anim, "none") != 0)
 	// R63 sever hold: decided before the death animation (a held shell takes none: it waits frozen in the hit pose)
 	const bool painter_hold = PainterSeverHoldWanted(H);
+	auto stumble_entry = std::move(m_death_stumble_entry_pose);
 	float hit_angle = 0;
-	MotionID m = painter_hold ? MotionID() : m_death_anims.motion(m_EntityAlife, H, hit_angle);
+	StumbleSelection stumble;
+	if (try_stumble && !painter_hold && m_pPhysicsShell)
+	{
+		auto* stalker = m_EntityAlife.cast_stalker();
+		if (stalker && !stalker->wounded() && !stalker->movement().current_params().cover())
+			stumble = select_stumble(m_EntityAlife, *m_pPhysicsShell, H, velocity, grounded,
+				stalker->movement().body_state() == MonsterSpace::eBodyStateCrouch);
+	}
+	m_death_stumble_owned = stumble.plan.route != death_stumble::Route::existing;
+	MotionID m = painter_hold ? MotionID() : (m_death_stumble_owned ?
+		(stumble.plan.route == death_stumble::Route::hybrid ? stumble.motion : MotionID()) :
+		m_death_anims.motion(m_EntityAlife, H, hit_angle));
+	if (stumble.plan.route == death_stumble::Route::hybrid)
+		hit_angle = stumble.yaw;
+	if (g_painter_log && m_eType == etStalker)
+	{
+		CAI_Stalker* const logged = m_EntityAlife.cast_stalker();
+		const char* why = !painter_death_stumble ? "menu_off" : !stumble_lua_ready ? "not_ready" :
+			!H.painter_death_stumble_fatal ? "not_fatal_hit" : !stumble_hit_type(H.type()) ? "hit_type" :
+			Device.vCameraPosition.distance_to_sqr(start) > 45.f * 45.f ? "far" :
+			!try_stumble ? "ragdoll_test_mode" : painter_hold ? "sever_hold" : !m_pPhysicsShell ? "no_shell" :
+			(logged && logged->wounded()) ? "wounded" : (logged && logged->movement().current_params().cover()) ? "cover" : stumble.why;
+		const char* route = stumble.plan.route == death_stumble::Route::hybrid ? "stumble" :
+			stumble.plan.route == death_stumble::Route::free_shell ? "ragdoll" : "existing";
+		Msg("[painter_death_stumble] id=%u route=%s why=%s hit_type=%d impulse=%.1f dist=%.1f grounded=%d release_ms=%u",
+			m_EntityAlife.ID(), route, why, int(H.type()), H.phys_impulse(),
+			_sqrt(Device.vCameraPosition.distance_to_sqr(start)), grounded ? 1 : 0, unsigned(stumble.plan.selected_ms));
+	}
 
 	CAI_Stalker* const holder = m_EntityAlife.cast_stalker();
 	if (holder && (holder->wounded() || holder->movement().current_params().cover()))
@@ -1326,7 +1380,16 @@ void CCharacterPhysicsSupport::KillHit(SHit& H)
 		if (false && b_death_anim_velocity)
 			m_interactive_motion = xr_new<imotion_velocity>();
 		else
-			m_interactive_motion = xr_new<imotion_position>();
+		{
+			auto* positional = xr_new<imotion_position>();
+			if (stumble.plan.route == death_stumble::Route::hybrid)
+				positional->configure_death_stumble(stumble.plan, stumble.plants, stumble.playback_rate,
+					stumble.overlay, stumble.overlay_weight);
+			if (stumble.plan.route == death_stumble::Route::hybrid && stumble_entry &&
+				stumble_entry->align(*m_pPhysicsShell->PKinematics(), m_EntityAlife.XFORM()))
+				positional->set_death_stumble_entry(std::move(stumble_entry));
+			m_interactive_motion = positional;
+		}
 		m_interactive_motion->setup(m, m_pPhysicsShell, hit_angle);
 	}
 	else
@@ -1378,7 +1441,29 @@ void CCharacterPhysicsSupport::in_Hit(SHit& H, bool is_killing)
 	m_hit_valide_time = Device.dwTimeGlobal + hit_valide_time;
 	if (m_EntityAlife.use_simplified_visual() || esRemoved == m_eState)
 		{body_hit_outcomes::report("not_queued",m_EntityAlife.use_simplified_visual()?"simplified_visual":"physics_removed");return;}
-    // in_Die(true) replays m_sv_hit for shell creation. Only PHHit receipt
+	// Corpse pellets may arrive before GE_DIE. Keep the tagged killing receipt
+	// separately from the most recent hit until the shell is created.
+	if (painter_death_stumble && stumble_lua_ready && !is_killing && !m_death_stumble_fatal_hit &&
+		H.painter_death_stumble_fatal && H.is_valide() && m_eType == etStalker && IsGameTypeSingle())
+	{
+		m_death_stumble_fatal_hit = std::make_unique<SHit>(H);
+		m_death_stumble_fatal_at = Device.dwTimeGlobal;
+		if (!m_pPhysicsShell && H.type() != ALife::eHitTypeExplosion && stumble_hit_type(H.type()) &&
+			Device.vCameraPosition.distance_to_sqr(m_EntityAlife.Position()) <= 45.f * 45.f)
+		{
+			auto* visual = m_EntityAlife.Visual();
+			auto* k = visual ? visual->dcast_PKinematics() : nullptr;
+			if (k)
+			{
+				Fvector incoming_velocity;
+				m_PhysicMovementControl->GetCharacterVelocity(incoming_velocity);
+				auto entry = std::make_unique<DeathStumbleEntryPose>();
+				if (entry->capture(*k, m_EntityAlife.XFORM(), incoming_velocity))
+					m_death_stumble_entry_pose = std::move(entry);
+			}
+		}
+	}
+    // in_Die(true) replays the saved hit for shell creation. Only PHHit receipt
     // owns a damage event; never carve a second time for the fatal replay.
     if (!is_killing && painter_burn_source::thermal(H.type())) PainterSubmitLocalThermal(m_EntityAlife,H);
     if (!is_killing) CapturePainterVoxelHit(H);
@@ -1405,7 +1490,7 @@ void CCharacterPhysicsSupport::in_Hit(SHit& H, bool is_killing)
 	if (!m_pPhysicsShell && is_killing)
 		KillHit(H);
 
-	if (m_flags.test(fl_use_hit_anims) && Type() != etBitting && !m_flags.test(fl_death_anim_on))
+	if (!m_death_stumble_owned && m_flags.test(fl_use_hit_anims) && Type() != etBitting && !m_flags.test(fl_death_anim_on))
 		//&& Type() == etStalker
 	{
 		m_hit_animations.PlayHitMotion(H.direction(), H.bone_space_position(), H.bone(), m_EntityAlife);
@@ -1425,7 +1510,20 @@ void CCharacterPhysicsSupport::in_Hit(SHit& H, bool is_killing)
 		}
 #endif
 		if (!m_painter_hold) // R63: a held shell keeps the fatal impulse for PainterHoldRelease
+		{
+			if (m_death_stumble_owned && is_imotion(m_interactive_motion))
+			{
+				auto* positional = static_cast<imotion_position*>(m_interactive_motion);
+				if (is_killing)
+				{
+					positional->retain_stumble_impulse(H);
+					return;
+				}
+				if (physics_world() && !physics_world()->Processing())
+					positional->leave_death_stumble();
+			}
 			m_pPhysicsShell->applyHit(H.bone_space_position(), H.direction(), H.phys_impulse(), H.bone(), H.type());
+		}
 	}
 }
 
@@ -2557,6 +2655,11 @@ void CCharacterPhysicsSupport::in_NetRelcase(CObject* O)
 
 	if (m_sv_hit.is_valide() && m_sv_hit.initiator() == O)
 		m_sv_hit = SHit();
+	if (m_death_stumble_fatal_hit && m_death_stumble_fatal_hit->initiator() == O)
+	{
+		m_death_stumble_fatal_hit.reset();
+		m_death_stumble_entry_pose.reset();
+	}
 }
 
 void CCharacterPhysicsSupport::set_collision_hit_callback(ICollisionHitCallback* cc)
@@ -2602,6 +2705,15 @@ bool CCharacterPhysicsSupport::can_drop_active_weapon()
 
 void CCharacterPhysicsSupport::in_Die(bool hit)
 {
+	auto fatal = std::move(m_death_stumble_fatal_hit);
+	if (hit && painter_death_stumble && fatal &&
+		Device.dwTimeGlobal - m_death_stumble_fatal_at <= hit_valide_time)
+	{
+		in_Hit(*fatal, true);
+		m_death_stumble_entry_pose.reset();
+		return;
+	}
+	m_death_stumble_entry_pose.reset();
 	if (m_hit_valide_time < Device.dwTimeGlobal || !m_sv_hit.is_valide())
 	{
 		if (m_EntityAlife.use_simplified_visual())

@@ -14,13 +14,16 @@ inline std::shared_ptr<const OcularAccessoryData> ocularAccessories(const Asset&
   data->extra.face_children.capacity()*2+data->extra.face_indices.capacity()*4+data->ocular.face_island.capacity()*4+
   data->body_faces.size()*(sizeof(std::pair<std::uint16_t,std::uint32_t>)+4*sizeof(void*));
  for(const auto&i:data->ocular.islands)data->bytes+=sizeof(i)+i.faces.capacity()*4+i.support.capacity()*sizeof(ocular_source::SupportSpan)+i.labels.size()*40;
- asset.ocular_accessories=data;return data;
+ asset.ocular_accessories=data;
+ asset.ocular_resident_bytes.store(data->bytes,std::memory_order_relaxed);
+ return data;
 }
 // gfyspeed2: the asset's gear collect memo (original_accessory::CollectMemo), built once beside its decoded gear surface.
 inline std::shared_ptr<const original_accessory::CollectMemo> ocularCollectMemo(const Asset&asset,const OcularAccessoryData&data){
  static const bool on=[]{const char*e=std::getenv("GFY_GS2_COLLECT");return !e||std::atoi(e)!=0;}();if(!on)return {};
  std::lock_guard<std::mutex>lock(data.collectMutex);
- if(!data.collectTried){data.collectTried=true;try{data.collectMemo=original_accessory::buildCollectMemo(asset,data.extra);}catch(...){data.collectMemo.reset();}}
+ if(!data.collectTried){data.collectTried=true;try{data.collectMemo=original_accessory::buildCollectMemo(asset,data.extra);
+  if(data.collectMemo)asset.ocular_resident_bytes.store(data.bytes+data.collectMemo->bytes(),std::memory_order_relaxed);}catch(...){data.collectMemo.reset();}}
  return data.collectMemo;}
 // gfyspeed3 (LiveSeparationWorker_impl.h): the asset's decoded gear when it is this gear surface - every field collect(),
 // qualify() and the corner memo read, compared exactly (nothing is decoded here: null when the asset has none yet).
@@ -41,9 +44,7 @@ inline GearAccess accessoryGear(const Asset&asset,const bound_surface::ExtraSurf
  out.collect=ocularCollectMemo(asset,*data);if(out.collect)out.ocular=std::shared_ptr<const ocular_source::Map>(data,&data->ocular);
  return out;}
 std::size_t ocularAccessoryBytes(const Asset&asset)noexcept{
- std::shared_ptr<const OcularAccessoryData> data;{std::lock_guard<std::mutex>lock(asset.ocular_mutex);data=asset.ocular_accessories;}
- if(!data)return 0;std::size_t memo=0;{std::lock_guard<std::mutex>lock(data->collectMutex);if(data->collectMemo)memo=data->collectMemo->bytes();} // gfyspeed2: + the memo
- return data->bytes+memo;
+ return asset.ocular_resident_bytes.load(std::memory_order_relaxed);
 }
 inline core::JoinedVertex ocularInterpolate(const core::JoinedTriangle&t,const std::array<double,3>&b){
  for(unsigned k=0;k<3;++k)if(b[k]==1.&&b[(k+1)%3]==0.&&b[(k+2)%3]==0.)return t.v[k];

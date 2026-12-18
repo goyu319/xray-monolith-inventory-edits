@@ -37,6 +37,7 @@ CStalkerAnimationManager::CStalkerAnimationManager(CAI_Stalker* object) :
 
 void CStalkerAnimationManager::reinit()
 {
+	m_painter_wounded_pose.store(false, std::memory_order_relaxed);
 	m_direction_start = 0;
 	m_current_direction = eMovementDirectionForward;
 	m_target_direction = eMovementDirectionForward;
@@ -72,6 +73,7 @@ void CStalkerAnimationManager::reinit()
 
 void CStalkerAnimationManager::reload()
 {
+	m_painter_wounded_pose.store(false, std::memory_order_relaxed);
 	m_visual = object().Visual();
 
 	m_crouch_state_config = object().SpecificCharacter().crouch_type();

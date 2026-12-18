@@ -1,6 +1,7 @@
 #pragma once
 #include "stdafx.h"
 #include "script_wallmarks_manager.h"
+#include "PainterStaticWallmarkHit.h"
 #include "Level.h"
 #include "material_manager.h"
 #include "Entity.h"
@@ -14,9 +15,9 @@ ScriptWallmarksArray::ScriptWallmarksArray(LPCSTR section)
 	m_wallmarks = xr_new<FactoryPtr<IWallMarkArray>>();
 	m_section = section;
 
-	R_ASSERT2(pSettings->section_exist(section), make_string("[ScriptWallmarksManager] Can't find section '%s'", section));
-	LPCSTR wallmarks_string = READ_IF_EXISTS(pSettings, r_string, section, "wallmarks", nullptr);
-	R_ASSERT2(wallmarks_string, make_string("[ScriptWallmarksManager] Can't find 'wallmarks' in section '%s'", section));
+	R_ASSERT2(pSettings->section_exist(section), make_string("[ScriptWallmarksManager] Can't find section '%s'", m_section.c_str()));
+	LPCSTR wallmarks_string = READ_IF_EXISTS(pSettings, r_string, m_section.c_str(), "wallmarks", nullptr);
+	R_ASSERT2(wallmarks_string, make_string("[ScriptWallmarksManager] Can't find 'wallmarks' in section '%s'", m_section.c_str()));
 
 	string256 tmp;
 	int cnt = _GetItemCount(wallmarks_string);
@@ -90,17 +91,23 @@ void ScriptWallmarksManager::PlaceWallmarkImpl(Fvector dir,Fvector start_pos,flo
     LPCSTR section,CScriptGameObject* ignore_obj,float ttl,float rotation,const BloodThermalStamp* stamp,bool world_only)
 {
 	collide::rq_result result;
-	BOOL reach_wall =
-		Level().ObjectSpace.RayPick(
-			start_pos,
-			dir,
-			trace_dist,
-			world_only ? collide::rqtStatic : collide::rqtBoth,
-			result,
-			ignore_obj ? &ignore_obj->object() : nullptr
-		)
-		&&
-		!result.O;
+    auto& space = Level().ObjectSpace;
+    bool reach_wall = false;
+    if (world_only && PainterStaticWallmarkHit::last().matches(space.GetStaticTris(),
+        space.GetStaticVerts(), Level().PainterWorldCookie(), Device.dwFrame, start_pos, dir, trace_dist))
+    {
+        const auto& known = PainterStaticWallmarkHit::last();
+        result.O = nullptr;
+        result.element = known.element;
+        result.range = known.distance;
+        reach_wall = true;
+    }
+    else
+    {
+        reach_wall = space.RayPick(start_pos, dir, trace_dist,
+            world_only ? collide::rqtStatic : collide::rqtBoth, result,
+            ignore_obj ? &ignore_obj->object() : nullptr) && !result.O;
+    }
 
 	if (reach_wall)
 	{

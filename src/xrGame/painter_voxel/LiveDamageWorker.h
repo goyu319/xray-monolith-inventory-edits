@@ -130,6 +130,7 @@ struct AssetInput {
 struct AssetFile {std::string path;Hash expected{};std::size_t max_bytes{32u*1024u*1024u};};
 using AssetFiles=std::array<AssetFile,10>; // Original OGF, seven profile blobs, optional accessory surfaces, optional render field.
 using AssetLoader=std::function<void(AssetInput&)>;
+using CheckedAssetLoader=std::function<const char*(AssetInput&)>;
 using AssetHashFunction=Hash(*)(const void*,std::size_t);
 struct Impact {
     body_hit_outcomes::Tag hit_trace;
@@ -385,9 +386,11 @@ public:
     bool poll(std::shared_ptr<const Asset>& asset,std::string& error)const;
     // The player's target: this preparation runs next if it still waits (the running one is never interrupted).
     void promote()const noexcept;
+    bool ready()const noexcept;
 };
 // priority: runs before the waiting ordinary jobs and is admitted while fewer than 4 jobs wait (ordinary ones: 2).
 std::shared_ptr<AssetPreparation> prepare_asset_async(const AssetInput&,AssetLoader={},bool priority=false) noexcept;
+std::shared_ptr<AssetPreparation> prepare_checked_asset_async(const AssetInput&,CheckedAssetLoader,bool priority) noexcept;
 std::shared_ptr<AssetPreparation> prepare_asset_files_async(const AssetInput&,const AssetFiles&,AssetHashFunction,bool priority=false) noexcept;
 enum class RendererRebuildState {none,queued,complete,refused};
 struct RendererRebuildStatus {RendererRebuildState state{};const char* reason="none";};
@@ -520,6 +523,7 @@ struct SeparationInput {
     // implemented yet, so the union path still runs). Needs sign-off.
     bool published_surface{};
     bool allow_flight_preview=true;
+    std::uint16_t native_stump_slots=0;
 };
 struct SeparationBox {
     Point center,half_extents;
@@ -568,6 +572,12 @@ struct SeparationOutput {
     Stamp stamp;
     GoreControls gore; // Frozen accepted damage policy that produced this partition.
     std::vector<SeparationPiece> pieces;
+    // A native re-split can transfer the retained geometry to both the renderer
+    // and its next damage session. Other components and ordinary CPU jobs keep mesh.
+    std::shared_ptr<const gfy_packed::Mesh> native_stump;
+    unsigned native_stump_slots=0;
+    std::uint64_t native_stump_bones=0;
+    bool native_stump_weights_valid=false;
     std::uint32_t source_component{};
     bool owned_continuation{};
     bool combined_owner{}; // Policy-off: disconnected owned descendants remain one object.

@@ -354,6 +354,17 @@ bool valid_piece(const Piece& p,u16 bones){
     }
     return true;
 }
+bool link_covered_bones(u64 weighted,const std::vector<PHFittedBone>& fitted,
+    const std::vector<u16>& anchors,u16 bones,u64& missing){
+    if(anchors.size()!=bones || bones>64 || (bones<64 && (weighted>>bones)!=0))return false;
+    u64 represented=0;
+    for(const auto& element:fitted){if(element.bone>=bones)return false;represented|=u64(1)<<element.bone;}
+    missing=weighted&~represented;
+    for(u16 b=0;b<bones;++b)if(missing&(u64(1)<<b)){
+        const u16 anchor=anchors[b];if(anchor>=bones || !(represented&(u64(1)<<anchor)))return false;
+    }
+    return true;
+}
 bool pose_covered(const gfy_packed::Mesh& mesh,const std::vector<PHFittedBone>& fitted,
     const std::vector<u16>& anchors,u16 bones,u64& missing){
     if(anchors.size()!=bones||bones>64)return false;
@@ -441,9 +452,14 @@ bool take_canceled(u16 source_id,const gfy_live::Identity& identity,const char*&
     // the same owner must still consume this cancellation under the revision rule.
     static std::string keep;keep=it->second.reason;reason=keep.c_str();revision=it->second.revision;last_canceled.erase(it);return true;
 }
+inline bool cranial_bone(IKinematics& k,u16 bone){
+    return bone==k.LL_BoneID("bip01_head")||bone==k.LL_BoneID("bip01_neck");
+}
 void arm_tether(u16 source_id,u16 bone,const Fvector& rest_point,float break_force,u32 life_ms){
     if(!finite(rest_point)||!std::isfinite(break_force)||break_force<=0.f||!life_ms)return;
     TetherArm arm;arm.owner=Level().Objects.net_Find(source_id);if(!arm.owner)return;
+    auto* k=smart_cast<IKinematics*>(arm.owner->Visual());
+    if(!k||bone>=k->LL_BoneCount()||cranial_bone(*k,bone))return;
     arm.bone=bone;arm.rest_point=rest_point;arm.break_force=break_force;arm.life_ms=life_ms;arm.armed_at=Device.dwTimeGlobal;
     tethers[source_id]=arm;
 }
@@ -454,9 +470,8 @@ void arm_cut(u16 source_id,u16 bone,const Fvector& rest_point,const Fvector& res
     auto& list=cut_arms[source_id];if(list.size()>=8)list.erase(list.begin());
     CutArm c;c.bone=bone;c.point=rest_point;c.axis=rest_axis;c.at=now;list.push_back(c);
 }
-// A hanging head is a required attachment, so acquire its real native joint
-// against the future stump BEFORE exposing either visual. Failure rolls back
-// the existing transaction rather than silently dropping a promised remnant.
+// Kept as the publication ticket interface for both split callers. Cranial
+// requests are retired below; limb tethers retain their existing commit path.
 struct HeadTetherTicket {
     IPHTether* value=nullptr;
     u16 source=BI_NONE,bone=BI_NONE;u32 armed_at=0;
@@ -465,38 +480,15 @@ struct HeadTetherTicket {
     void commit(){if(!value)return;live_tethers.push_back(value);value=nullptr;
         auto it=tethers.find(source);if(it!=tethers.end()&&it->second.bone==bone&&it->second.armed_at==armed_at)tethers.erase(it);}
 };
-inline bool prepare_head_tether(CPhysicsShellHolder& source,IKinematics& k,CPhysicsShell& future,
-    const Prepared& req,const xr_vector<std::shared_ptr<Stage>>& stages,HeadTetherTicket& ticket){
-    const auto found=tethers.find(source.ID());if(found==tethers.end())return true;
-    const auto& arm=found->second;
-    if(arm.owner!=&source||Device.dwTimeGlobal-arm.armed_at>=60000)return true;
-    if(arm.bone>=k.LL_BoneCount())return false;
-    const char* name=k.LL_BoneName_dbg(arm.bone);
-    if(!name||(strcmp(name,"bip01_head")&&strcmp(name,"bip01_neck")))return true;
-    auto exact=[](CPhysicsShell* shell,u16 bone){auto* element=shell?shell->get_Element(bone):nullptr;return element&&element->m_SelfID==bone;};
-    for(const auto& stage:stages){
-        const auto& piece=req.pieces[stage->index];u16 b=piece.root_bone;bool below=false;
-        if(piece.ocular_remnant||piece.destroy_on_commit)continue;
-        for(unsigned steps=0;b!=BI_NONE&&b<k.LL_BoneCount()&&steps<64;++steps){if(b==arm.bone){below=true;break;}b=k.LL_GetData(b).GetParentID();}
-        if(!below)continue;
-        u16 stump_bone=arm.bone;
-        for(unsigned steps=0;stump_bone!=BI_NONE&&stump_bone<k.LL_BoneCount()&&!exact(&future,stump_bone)&&steps<64;++steps)
-            stump_bone=k.LL_GetData(stump_bone).GetParentID();
-        auto* child=stage->client?stage->client->PPhysicsShell():nullptr;
-        if(stump_bone==BI_NONE||!exact(&future,stump_bone)||!exact(child,piece.root_bone))return false;
-        Fvector model={0,0,0},world={0,0,0};
-        {xrCriticalSectionGuard guard(&k.UCalc_Mutex);k.CalculateBones(TRUE);
-            k.LL_GetBoneInstance(arm.bone).mRenderTransform.transform_tiny(model,arm.rest_point);}
-        source.XFORM().transform_tiny(world,model);if(!finite(world))return false;
-        live_tethers.reserve(live_tethers.size()+1);
-        ticket.value=phtether_create(&future,stump_bone,child,piece.root_bone,world,arm.break_force,arm.life_ms);
-        if(!ticket.value)return false;
-        ticket.source=source.ID();ticket.bone=arm.bone;ticket.armed_at=arm.armed_at;return true;
-    }
-    // The head stayed on the source side. Its original articulation is handled
-    // by the cranial support helper; do not attach an arbitrary other fragment.
+inline bool prepare_head_tether(CPhysicsShellHolder& source,IKinematics& k,CPhysicsShell&,
+    const Prepared&,const xr_vector<std::shared_ptr<Stage>>&,HeadTetherTicket&){
+    // Both initial and continuation publication discard any obsolete cranial request.
+    // Head/neck pieces move freely; other pending limb requests remain untouched.
+    const auto found=tethers.find(source.ID());
+    if(found!=tethers.end()&&cranial_bone(k,found->second.bone))tethers.erase(found);
     return true;
 }
+
 void cancel(u16 source_id){
     auto it=batches.find(source_id);if(it==batches.end())return;
     auto* source=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(source_id));
@@ -584,14 +576,13 @@ bool submit(CAI_Stalker& source,const gfy_live::Identity& identity,
     };
     restamp(packets[0],prepared.stamp.owner.spawn_cookie,prepared.stamp.expected_generation);
     for(std::size_t i=0;i<prepared.pieces.size();++i)restamp(packets[i+1],prepared.stamp.owner.spawn_cookie+i+1,0);
-    u64 missing=0;
     if(!pose_covered(packets[0],prepared.stump_physics,
-       prepared.stump_pose_anchors,u16(rig.size()),missing)){
+       prepared.stump_pose_anchors,u16(rig.size()),prepared.stump_pose_link_mask)){
         reason="stump_pose_ownership";return false;
     }
     for(std::size_t i=0;i<prepared.pieces.size();++i)
         if(!pose_covered(packets[i+1],prepared.pieces[i].fitted,
-           prepared.pieces[i].pose_anchors,u16(rig.size()),missing)){
+           prepared.pieces[i].pose_anchors,u16(rig.size()),prepared.pieces[i].pose_link_mask)){
             reason="fragment_pose_ownership";return false;
         }
     auto batch=std::make_shared<Batch>();batch->request=std::make_shared<Prepared>(prepared);
@@ -844,11 +835,9 @@ bool poll(CAI_Stalker& source,const gfy_live::Identity& identity,u64 generation,
     painter_commit_parts::part("fp_stump_cover");
     bool prepared_all=true;
     const char* prepare_reason="stump_pose_links";
-    u64 missing=0;
-    if(!pose_covered(*batch.render.mesh,req.stump_physics,req.stump_pose_anchors,
-           u16(current_model.size()),missing)||
+    if(req.stump_pose_anchors.size()!=current_model.size() ||
        !P_bind_FittedPoseLinks(fitted,
-           pose_links(missing,req.stump_pose_anchors,current_model),false))prepared_all=false;
+           pose_links(req.stump_pose_link_mask,req.stump_pose_anchors,current_model),false))prepared_all=false;
     const u64 cookie=req.stamp.owner.spawn_cookie;
     for(const auto& stage:batch.stages){
         if(!prepared_all)break;
@@ -858,18 +847,17 @@ bool poll(CAI_Stalker& source,const gfy_live::Identity& identity,u64 generation,
         const auto& part=req.pieces[stage->index];
         if(!child||child->LL_RenderGeometryGeneration()!=0){prepared_all=false;break;}
         auto* child_shell=stage->client->PPhysicsShell();
-        if(!child_shell||!pose_covered(*stage->render.mesh,part.fitted,part.pose_anchors,
-               u16(current_model.size()),missing)){
+        if(!child_shell||part.pose_anchors.size()!=current_model.size()){
             prepared_all=false;break;
         }
         // The published packet has no old whole-body faces. Its numeric skin
         // palette remains visible, including supported cross-element weights.
         child->LL_SetBonesVisible(u64(-1));
         if(!P_bind_FittedPoseLinks(child_shell,
-               pose_links(missing,part.pose_anchors,current_model),true)){
+               pose_links(part.pose_link_mask,part.pose_anchors,current_model),true)){
             prepared_all=false;break;
         }
-        u64 check_mask=missing;
+        u64 check_mask=part.pose_link_mask;
         for(const auto& element:part.fitted)check_mask|=1ull<<element.bone;
         {xrCriticalSectionGuard guard(&child->UCalc_Mutex);
             child->CalculateBones_Invalidate();child->CalculateBones(TRUE);
@@ -1045,7 +1033,7 @@ bool poll(CAI_Stalker& source,const gfy_live::Identity& identity,u64 generation,
     if(auto armed=tethers.find(source.ID());armed!=tethers.end()){
         const TetherArm arm=armed->second;tethers.erase(armed);
         CPhysicsShell* stump=source.PPhysicsShell();
-        if(stump&&arm.owner==&source&&Device.dwTimeGlobal-arm.armed_at<60000){
+        if(stump&&arm.owner==&source&&arm.bone<k->LL_BoneCount()&&!cranial_bone(*k,arm.bone)&&Device.dwTimeGlobal-arm.armed_at<60000){
             for(const auto& stage:batch.stages){const auto& piece=req.pieces[stage->index];
                 if(piece.ocular_remnant||piece.destroy_on_commit)continue;
                 u16 b=piece.root_bone;bool below=false;

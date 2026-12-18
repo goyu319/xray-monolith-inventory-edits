@@ -1,25 +1,8 @@
-// Source edits: small text edits applied to installed shader and script files when the engine reads them, so a mod can
-// change a few lines of another mod's file without shipping a copy of the whole file.
-//
-// List syntax (gamedata/configs/painter_source_edits/*.txt, read in name order):
-//   # comment                       outside blocks only
-//   @file shaders/r3/ssfx_ssr.ps    gamedata relative; the edits below apply to this file
-//   @fallback fallback/<path>       optional, relative to the list folder: served instead when an edit does not match
-//   @replace [n]  <lines>  @with   <lines>  @end      replace the anchor lines (n = how often they must occur, default 1)
-//   @after [n]    <lines>  @insert <lines>  @end      insert after the anchor lines
-//   @before [n]   <lines>  @insert <lines>  @end      insert before the anchor lines
-//   @prepend      <lines>  @end                       insert at the top of the file
-//   @append       <lines>  @end                       add at the end of the file
-// Lines inside a block are literal; a line starting with "@@" stands for the same line with one '@' less.
-//
-// Matching ignores whitespace (tabs, spaces, line endings). An anchor that covers whole lines replaces or inserts whole
-// lines, written with the file's own line endings; blank lines that open or close such an anchor are taken along where
-// the file has them. An edit whose result is already in the file counts as present and is
-// not applied twice. Every edit of a file must apply or be present, otherwise none is applied.
 #pragma once
 
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace painter_source_edits
@@ -40,6 +23,7 @@ struct Edit
     std::string text;   // the new lines, joined with '\n'
     int expected = 1;   // how often the anchor must occur
     int line = 0;       // line of the directive in the list file
+    std::vector<std::pair<bool, std::string>> guards; // its section's guards (true = if-has, false = if-lacks; squeezed)
 };
 
 struct FileEdits
@@ -47,6 +31,7 @@ struct FileEdits
     std::string path;     // gamedata relative, lower case, '/' separators
     std::string fallback; // relative to the list folder, lower case, '/' separators; empty = keep the installed file
     std::string origin;   // list file name
+    std::vector<std::pair<bool, std::string>> guards; // the guards of the section being parsed
     std::vector<Edit> edits;
 };
 
@@ -54,7 +39,8 @@ enum class Status
 {
     Applied, // at least one edit applied (others may have been present)
     Present, // every edit was already in the file
-    Failed   // an edit did not match; nothing applied
+    Failed,  // an edit did not match; nothing applied
+    Skipped  // every section of this file is guarded off for this version of it; nothing applied
 };
 
 struct Result
@@ -166,6 +152,8 @@ inline const char* kindName(EditKind k)
     }
 }
 
+inline std::string squeeze(const std::string& t); // defined below; parse() squeezes guard text
+
 // Appends the sections of one list file to 'out' (a path may appear in several sections and lists; callers merge them in
 // order). Returns false when the list has an error; the sections parsed before the error are kept.
 inline bool parse(const std::string& text, const std::string& origin, std::vector<FileEdits>& out,
@@ -207,6 +195,21 @@ inline bool parse(const std::string& text, const std::string& origin, std::vecto
     while (i < lines.size())
     {
         const std::string t = trimmed(lines[i]);
+        const bool ifHas = t.compare(0, 8, "#@if-has") == 0, ifLacks = t.compare(0, 10, "#@if-lacks") == 0;
+        const size_t guardWord = ifHas ? 8 : 10;
+        if ((ifHas || ifLacks) && (t.size() == guardWord || t[guardWord] == ' ' || t[guardWord] == '\t'))
+        {
+            if (current < 0)
+                return fail(i, "section guard before @file");
+            if (!out[size_t(current)].edits.empty())
+                return fail(i, "section guard after the section's first edit");
+            const std::string g = squeeze(t.substr(guardWord));
+            if (g.empty())
+                return fail(i, "section guard without text");
+            out[size_t(current)].guards.emplace_back(ifHas, g);
+            ++i;
+            continue;
+        }
         if (t.empty() || t[0] == '#')
         {
             ++i;
@@ -286,6 +289,7 @@ inline bool parse(const std::string& text, const std::string& origin, std::vecto
             e.anchor = joinLines(a, 0, a.size());
         }
         e.text = joinLines(b, 0, b.size());
+        e.guards = out[size_t(current)].guards;
         out[size_t(current)].edits.push_back(e);
         i = closeAt + 1;
     }
@@ -546,20 +550,45 @@ inline bool applyOne(std::string& w, const Edit& e, const std::string& nl, bool&
     return true;
 }
 
+// true when every guard of the edit's section holds for this installed file (squeezed)
+inline bool guardsHold(const Edit& e, const std::string& squeezedFile)
+{
+    for (const auto& g : e.guards)
+        if ((squeezedFile.find(g.second) != std::string::npos) != g.first)
+            return false;
+    return true;
+}
+
 inline Result applyAll(const FileEdits& fe, const std::string& original)
 {
     Result r;
+    // the edits of the sections whose guards hold for this file; without guards every edit, as before
+    bool guarded = false;
+    for (const Edit& e : fe.edits)
+        guarded = guarded || !e.guards.empty();
+    const std::string squeezedFile = guarded ? squeeze(original) : std::string();
+    std::vector<const Edit*> use;
+    for (const Edit& e : fe.edits)
+        if (!guarded || guardsHold(e, squeezedFile))
+            use.push_back(&e);
+    if (use.empty() && !fe.edits.empty())
+    {
+        r.status = Status::Skipped;
+        r.message = "no section for this version of the file";
+        return r;
+    }
     std::string w = original;
     const std::string nl = newlineOf(original);
-    for (size_t i = 0; i < fe.edits.size(); ++i)
+    for (size_t i = 0; i < use.size(); ++i)
     {
+        const Edit& e = *use[i];
         bool present = false;
         std::string why;
-        if (!applyOne(w, fe.edits[i], nl, present, why))
+        if (!applyOne(w, e, nl, present, why))
         {
             r.status = Status::Failed;
-            r.message = "edit " + std::to_string(i + 1) + " (" + kindName(fe.edits[i].kind) + ", " + fe.origin + " line " +
-                std::to_string(fe.edits[i].line) + "): " + why;
+            r.message = "edit " + std::to_string(i + 1) + " (" + kindName(e.kind) + ", " + fe.origin + " line " +
+                std::to_string(e.line) + "): " + why;
             r.text.clear();
             return r;
         }

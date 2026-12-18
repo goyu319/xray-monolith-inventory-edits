@@ -17,6 +17,7 @@
 #include <memory>
 #include <atomic> // bodypass
 #include <vector> // bodypass
+namespace gfy_live { class AssetPreparation; }
 struct PainterVoxelLiveOwner;
 struct PainterFragmentSource;
 class CPhysicsShell;
@@ -89,6 +90,7 @@ private:
 	death_anims m_death_anims;
 	float m_BonceDamageFactor;
 	interactive_motion* m_interactive_motion;
+	bool m_death_stumble_owned = false;
 	character_shell_control m_character_shell_control;
 #ifdef PAINTER_ACTIVE_RAGDOLL_NATIVE
 	CActiveRagdollController m_active_ragdoll_controller;
@@ -100,6 +102,8 @@ private:
 	xr_vector<anim_bone_fix*> m_weapon_bone_fixes;
 	CPhysicsElement* m_weapon_attach_bone;
 	std::shared_ptr<PainterVoxelLiveOwner> m_painter_voxel_live;
+    std::weak_ptr<gfy_live::AssetPreparation> m_painter_outfit_job;
+    bool m_painter_waiting_slot=false;
     bool m_painter_voxel_bind_requested=false;
     bool m_painter_voxel_bind_failed=false;
     u32 m_painter_voxel_bind_retry_at=0;
@@ -124,6 +128,9 @@ private:
 	void CancelPainterGeometryProbe();
 	CPhysicsShellHolder* m_active_item_obj;
 	SHit m_sv_hit;
+	std::unique_ptr<struct DeathStumbleEntryPose> m_death_stumble_entry_pose;
+	std::unique_ptr<SHit> m_death_stumble_fatal_hit;
+	u32 m_death_stumble_fatal_at = 0;
 	u32 m_hit_valide_time;
 	u32 m_physics_shell_animated_time_destroy;
 public:
@@ -165,6 +172,7 @@ public:
 	IC CIKLimbsController* ik_controller() { return m_ik_controller; }
 	CPhysicsShell* physics_shell() { return m_pPhysicsShell; }
 	bool interactive_motion();
+	bool PainterOwnsDeathStumble() const { return m_death_stumble_owned; }
 	bool can_drop_active_weapon();
 	bool QueuePainterGeometryProbe(u32 mode);
 	bool QueuePainterRuntimeGeometryProbe(u32 state);

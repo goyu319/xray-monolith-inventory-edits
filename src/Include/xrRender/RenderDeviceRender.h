@@ -65,6 +65,7 @@ public:
 	virtual void OnAssetsChanged() = 0;
 
 	virtual bool SwitchOutputMonitor(HMONITOR hTargetMon, HWND hWnd, u32 g_screenmode, u32& vidModeW, u32& vidModeH) { return false; }
+	virtual bool PainterBloodWallmarkBaseOnly() { return false; }
 };
 
 #endif	//	RenderDeviceRender_included

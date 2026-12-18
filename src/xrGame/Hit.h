@@ -88,6 +88,7 @@ struct SHit
 	float painter_effective_power=0.f; // transient receiver-side post-protection damage
 	bool painter_effective_power_valid=false; // receiver-only; never serialized
 	int painter_armor_penetration=-1; // receiver-local: -1 unknown, 0 stopped, 1 penetrated; never serialized
+	bool painter_death_stumble_fatal = false; // receiver-local, not serialized
 	int painter_alive_before=-1; // R62 receiver-local: the body before this hit's damage and its before-hit Lua (-1 unknown, 0 dead, 1 alive); never serialized
 	u32 BulletID;
 	u32 SenderID;

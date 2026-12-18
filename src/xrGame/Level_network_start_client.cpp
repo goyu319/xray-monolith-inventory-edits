@@ -128,7 +128,13 @@ bool CLevel::net_start_client3()
 
 		deny_m_spawn = FALSE;
 		// Load level
-		R_ASSERT2(Load(level_id), "Loading failed.");
+        if(!Load(level_id)) {
+            if(Engine.Event.Peek("KERNEL:quit")) {
+                connected_to_server=FALSE;
+                return true; // remaining startup callbacks take their existing failure path
+            }
+            R_ASSERT2(false,"Loading failed.");
+        }
 		map_data.m_level_geom_crc32 = 0;
 		if (!IsGameTypeSingle())
 			CalculateLevelCrc32();

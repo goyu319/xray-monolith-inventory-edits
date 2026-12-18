@@ -70,7 +70,7 @@ public:
 	bool BuildRuntime(const RuntimeSkinChild& data, CKinematics* owner, const dxRender_Visual& material);
 	// Publish-barrier half of an off-thread staged child (RuntimeGeometryStage.h).
 	bool AdoptRuntime(struct RuntimeStagedChild& staged, CKinematics* owner, const dxRender_Visual& material,
-	                  struct RuntimeShaderReuse& reuse);
+	                  struct RuntimeShaderReuse& reuse, ref_geom& packet_geometry);
 	// r_painter_publish 2: field and GPU-byte comparison with a BuildRuntime reference.
 	bool RuntimeMatches(CSkeletonX_ST& reference, char* diff, size_t diff_size);
 	virtual void Render(float LOD);

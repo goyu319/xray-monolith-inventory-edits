@@ -1630,6 +1630,8 @@ static IKinematics* material_kinematics(CGameObject& owner, bool hud)
 			k = g_player_hud->m_model->dcast_PKinematics();
 	}
 
+	// BloodEngine: no model to read (e.g. the HUD of an item the player does not carry) = no materials. An empty table, not
+	// {error=true}: scripts walk the answer with pairs() and would index the boolean row.
 	if (!k)
 		k = object().Visual()->dcast_PKinematics();
 

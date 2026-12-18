@@ -5,6 +5,7 @@
 #include 	"SkeletonCustom.h"
 
 #include "../../xrCore/profiler.h"
+#include "PainterWoundedTracking.inl"
 
 extern int psSkeletonUpdate;
 
@@ -77,7 +78,7 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 
 	xrCriticalSectionGuard g(UCalc_Mutex);
 	OnCalculateBones();
-	if (!bForceExact && UCalc_Time && (u32(RDEVICE.dwTimeContinual - UCalc_Time) < UCalc_Interval * update_rate_k)) return; // early out for "slow" update
+	if (!bForceExact && !m_painter_wounded_track.blend && UCalc_Time && (u32(RDEVICE.dwTimeContinual - UCalc_Time) < UCalc_Interval * update_rate_k)) return; // early out for "slow" update
 	if (Update_Visibility) Visibility_Update();
 
 	_DBG_SINGLE_USE_MARKER;
@@ -93,6 +94,7 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 #endif
 
 	Bone_Calculate(bones->at(iRoot), &Fidentity);
+	PainterApplyWoundedTarget();
 #ifdef DEBUG
 	check_kinematics				(this, dbg_name.c_str() );
 	RDEVICE.Statistic->Animation.End	();

@@ -56,6 +56,9 @@ public:
 	virtual void ResourcesStoreNecessaryTextures();
 	virtual void ResourcesDumpMemoryUsage();
 	virtual void ResourcesPrefetchCreateTexture(LPCSTR name);
+#ifdef USE_DX11
+	bool PainterBloodWallmarkBaseOnly() override;
+#endif
 
 	//	HWSupport
 	virtual bool HWSupportsShaderYUV2RGB();

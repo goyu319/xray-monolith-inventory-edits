@@ -209,7 +209,7 @@ void CRenderTarget::phase_heatvision()
 	RCache.set_Stencil(FALSE);
 
 	//Fill vertex buffer
-	FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+    FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
 	pv->set(0, float(h), d_Z, d_W, C, p0.x, p1.y); pv++;
 	pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
 	pv->set(float(w), float(h), d_Z, d_W, C, p1.x, p1.y); pv++;
@@ -225,7 +225,9 @@ void CRenderTarget::phase_heatvision()
 
 #if defined(USE_DX10) || defined(USE_DX11)
 #if defined(USE_DX11)
-    HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
+	// thermalfix: with DLSS / FSR3 the overlays run after the reconstruction and the screen shows PostprocessSource()
+	// (rt_dlss_post_source); copying into rt_Generic_0 threw the thermal image away. Without an upscaler it is rt_Generic_0.
+	HW.pContext->CopyResource(PostprocessSource()->pSurface, dest_rt->pSurface);
 #else
 	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
 #endif

@@ -2655,14 +2655,15 @@ bool CScriptGameObject::WeaponInGrenadeMode()
 	return wpn->m_bGrenadeMode;
 }
 
-// Zero clock reads unless explicitly enabled in the console. Logs the Lua
-// boundary's name lookup/visibility query and recursive hide separately.
-int painter_bone_visibility_timing = 0;
 float CScriptGameObject::GetLaunchSpeed()
 {
     CRocketLauncher* wpn = smart_cast<CRocketLauncher*>(&object());
     return (wpn) ? wpn->LaunchSpeed() : 0.0f;
 }
+
+// Zero clock reads unless explicitly enabled in the console. Logs the Lua
+// boundary's name lookup/visibility query and recursive hide separately.
+int painter_bone_visibility_timing = 0;
 
 void CScriptGameObject::SetBoneVisible(LPCSTR bone_name, bool bVisibility, bool bRecursive, bool bHud)
 {

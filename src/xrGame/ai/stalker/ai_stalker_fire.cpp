@@ -286,6 +286,7 @@ void CAI_Stalker::Hit(SHit* pHDS)
 	//хит может меняться в зависимости от ранга (новички получают больше хита, чем ветераны)
 	SHit HDS = *pHDS;
 	HDS.painter_armor_penetration=-1; // fresh recipient: do not inherit another NPC armor decision
+	HDS.painter_death_stumble_fatal = false;
 	HDS.painter_alive_before=g_Alive()?1:0; // R62: this hit's own death transition, stamped before any before-hit Lua (GBO) runs
 	HDS.add_wound = true;
 

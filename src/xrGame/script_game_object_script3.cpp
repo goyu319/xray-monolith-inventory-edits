@@ -37,6 +37,13 @@
 #include "painter_arm_pose.h"
 #include "WeaponBinoculars.h"
 
+bool painter_wounded_can_crawl(CScriptGameObject* self, float travel);
+LPCSTR painter_wounded_crawl_check(CScriptGameObject* self, float travel);
+int painter_wounded_head_side(CScriptGameObject* self, CScriptGameObject* target);
+bool painter_wounded_has_clip(CScriptGameObject* self, LPCSTR name);
+bool painter_wounded_stop_clip(CScriptGameObject* self, LPCSTR name);
+bool painter_wounded_track_player(CScriptGameObject* self, CScriptGameObject* actor, int side);
+
 using namespace luabind;
 
 class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject> &&instance)
@@ -469,6 +476,12 @@ class_<CScriptGameObject> script_register_game_object2(class_<CScriptGameObject>
         .def("painter_arm_pose_bind", &painter_arm_pose_bind)
         .def("painter_arm_pose_cancel", &painter_arm_pose_cancel)
         .def("painter_arm_pose_status", &painter_arm_pose_status)
+        .def("painter_wounded_can_crawl", &painter_wounded_can_crawl)
+        .def("painter_wounded_crawl_check", &painter_wounded_crawl_check)
+        .def("painter_wounded_head_side", &painter_wounded_head_side)
+        .def("painter_wounded_has_clip", &painter_wounded_has_clip)
+        .def("painter_wounded_stop_clip", &painter_wounded_stop_clip)
+        .def("painter_wounded_track_player", &painter_wounded_track_player)
 		.def("get_holder_class", &CScriptGameObject::get_custom_holder)
 		.def("get_current_holder", &CScriptGameObject::get_current_holder)
 		//usable object

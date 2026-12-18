@@ -13,6 +13,22 @@
 using namespace luabind;
 
 #pragma optimize("s",on)
+LPCSTR CScriptHit::get_ammo_shell_key() const
+{
+    if (m_ammo.pellet_count <= 1 || !m_ammo.shot_id || !m_ammo.valid())
+        return "";
+
+    // Lua numbers cannot distinguish every pair of adjacent 64-bit cartridge IDs.
+    constexpr char digits[] = "0123456789abcdef";
+    auto id = m_ammo.shot_id;
+    for (int i = 15; i >= 0; --i)
+    {
+        m_ammo_shell_key[i] = digits[id & 15u];
+        id >>= 4;
+    }
+    return m_ammo_shell_key;
+}
+
 void CScriptHit::script_register(lua_State* L)
 {
 	module(L)
@@ -41,6 +57,7 @@ void CScriptHit::script_register(lua_State* L)
 		.def_readonly("bullet_id", &CScriptHit::bulletId)
 		.property("ammo_section", &CScriptHit::get_ammo_section)
 		.property("ammo_pellet_count", &CScriptHit::get_ammo_pellet_count)
+		.property("ammo_shell_key", &CScriptHit::get_ammo_shell_key)
 		.property("ammo_armor_piercing", &CScriptHit::get_ammo_armor_piercing)
 		.property("ammo_impact_power", &CScriptHit::get_ammo_impact_power)
 		.property("ammo_provenance_valid", &CScriptHit::get_ammo_provenance_valid)

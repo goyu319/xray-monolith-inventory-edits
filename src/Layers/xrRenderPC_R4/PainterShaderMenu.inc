@@ -3,6 +3,7 @@
 #include <tuple>
 
 void PainterShaderLoadProgress(unsigned done,unsigned total);
+bool PainterShaderLoadContinue();
 
 namespace painter_startup {
 using Batch=painter_compile_batch::Batch;
@@ -110,7 +111,7 @@ static bool accept(Batch& b,Job& j) {
     if(j.exterior.entry){
         const auto saved=s.exteriorResults.find(current.path);
         if(saved!=s.exteriorResults.end()){
-            j.code=saved->second;j.status=S_OK;return true;
+            j.code=saved->second;j.status=S_OK;j.route="exterior_process";return true;
         }
     }
     painter_menu::Result result;
@@ -121,6 +122,7 @@ static bool accept(Batch& b,Job& j) {
     if(FAILED(D3DCreateBlob(result.bytes.size(),&raw)) || !raw)return false;
     std::memcpy(raw->GetBufferPointer(),result.bytes.data(),result.bytes.size());
     j.code=painter_compile_batch::own(raw);j.status=S_OK;
+    j.route=j.exterior.entry?"exterior_process":"whole_process";
     if(j.exterior.entry)s.exteriorResults.emplace(current.path,j.code);
     return true;
 }

@@ -30,6 +30,8 @@ public:
 		u32 bFireSource: 1;
 		u32 bFireDetailed: 1;
 		u32 bOrtho: 1;
+		u32 bFireSource: 1;
+		u32 bFireDetailed: 1;
 	} flags;
 
 	Fvector position, position_internal;

@@ -5,6 +5,7 @@
 #include		"fhierrarhyvisual.h"
 #include		"../../xrEngine/bone.h"
 #include		"../../Include/xrRender/Kinematics.h"
+#include "../../Include/xrRender/PainterWoundedTracking.h"
 #include "../../xrEngine/IRenderable.h"
 #include <limits>
 #include <array>
@@ -331,6 +332,18 @@ protected:
 	xr_vector<IRenderVisual*> m_geometry_original_invisible;
 	dxRender_Visual* m_geometry_original_lod = nullptr;
 
+	// Instance-owned render geometry. Shared source CBoneData stays untouched.
+	CKinematics* m_geometry_donor = nullptr;
+	struct RuntimeGeometryPacket* m_runtime_geometry = nullptr;
+	struct RuntimeGeometryPrepared* m_prepared_runtime_geometry = nullptr;
+	u64 m_render_geometry_generation = 0;
+    u64 m_flight_detail_swaps = 0;
+    bool m_flight_first_draw = false;
+    std::shared_ptr<const painter_skin_proxy::Source> m_original_skin_proxy_source;
+	xr_vector<IRenderVisual*> m_geometry_original_children;
+	xr_vector<IRenderVisual*> m_geometry_original_invisible;
+	dxRender_Visual* m_geometry_original_lod = nullptr;
+
 	// Globals
 	CInifile* pUserData;
 	CBoneInstance* bone_instances; // bone instances
@@ -370,6 +383,8 @@ public:
 	std::shared_ptr<const painter_skin_proxy::Source> LL_OriginalSkinProxySource() const override { return m_original_skin_proxy_source; }
 	UpdateCallback Update_Callback;
 	void* Update_Callback_Param;
+	painter_wounded::TrackingTarget m_painter_wounded_track;
+	void PainterApplyWoundedTarget();
 public:
 	// wallmarks
 	bool AddWallmark(const Fmatrix* parent, const Fvector3& start, const Fvector3& dir, ref_shader shader, float size, float ttl = 0.f, const Fvector* surface_normal = nullptr, const BloodWallmarkGrowth* growth = nullptr,const BloodThermalStamp* thermal_stamp = nullptr,
@@ -431,9 +446,10 @@ public:
 	bool m_WallmarkPoseValid = false;
 	u32 m_WallmarkPaletteFrame = u32(-1); // frame whose GPU batch holds this pose, at m_WallmarkPaletteOffset
 	u32 m_WallmarkPaletteOffset = 0;
+	// Skins faces [first_face, first_face + faces) of the mark; only a call for every face uses the mark's vertex cache.
 	void RenderWallmarkPrepared(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT*& verts,
-		const WallmarkRenderPreparation& prepared);
-	void RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & verts);
+		const WallmarkRenderPreparation& prepared, u32 first_face, u32 faces);
+	void RenderWallmark(intrusive_ptr<CSkeletonWallmark> wm, FVF::LIT* & verts, u32 first_face, u32 faces);
 	void ClearWallmarks();
 #ifdef USE_DX11
     std::shared_ptr<PainterRemovalGpu> LL_RuntimeRemovalGpu() const;
@@ -668,6 +684,8 @@ public:
 	}
 
 	//	Callback: data manipulation
+	bool PainterSetWoundedTarget(const CBlend&, MotionID, const Fvector&, int, painter_wounded::GuardPhase);
+	void PainterReleaseWoundedTarget();
 	virtual void SetUpdateCallback(UpdateCallback pCallback) { Update_Callback = pCallback; }
 	virtual void SetUpdateCallbackParam(void* pCallbackParam) { Update_Callback_Param = pCallbackParam; }
 

@@ -564,7 +564,6 @@ void CRender::create()
 	//	MSAA option dependencies
 	o.dx10_msaa = ps_r3_msaa && !o.dx11_hdr10;
 	o.dx10_msaa_samples = o.dx11_hdr10 ? 1 : (1 << ps_r3_msaa);
-
 	// DLSS HDR input needs the patch's shaders.
 	// The console options are read when DLSS is created, so vid_restart applies them.
 	string_path hdrShader, displayCopyShader;
@@ -2422,12 +2421,14 @@ HRESULT CRender::shader_compile(
         }
         return hr;
     };
+    const char* painterCacheRead="absent";
 	// r__shader_debug skips the cache read so a cached optimized blob does not shadow the debug build
 	if (!r__shader_debug && FS.exist(file_name))
 	{
 		PERF_SCOPE("shader_cached_creation", name);
 		IReader* file = FS.r_open(file_name);
-		if (useGeneratedShaderCache)
+        painterCacheRead=file?"invalid_record":"unreadable";
+		if (file && useGeneratedShaderCache)
 		{
 			if (file->length() > 8)
 			{
@@ -2437,6 +2438,7 @@ HRESULT CRender::shader_compile(
 					u32 const crc = file->r_u32();
 					u32 const real_crc = crc32(file->pointer(), file->elapsed());
 
+                    if(real_crc!=crc)painterCacheRead="payload_crc";
 					if (real_crc == crc)
 					{
 						_result = painter_compile_load::active ? painter_compile_load::checkedCache(file->pointer(), file->elapsed()) : createForRequest(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm);
@@ -2444,12 +2446,13 @@ HRESULT CRender::shader_compile(
 				}
 				else
 				{
+                    painterCacheRead="source_crc";
 					Msg("~Shader cache source CRC mismatch for '%s': cached=0x%08x current=0x%08x, recompiling",
 						name, saved_source_crc, source_crc);
 				}
 			}
 		}
-		else if (file->length() > 4)
+		else if (file && file->length() > 4)
 		{
 			u32 const crc = file->r_u32();
 
@@ -2460,8 +2463,11 @@ HRESULT CRender::shader_compile(
 				_result = painter_compile_load::active ? painter_compile_load::checkedCache(file->pointer(), file->elapsed()) : createForRequest(pTarget, (DWORD*)file->pointer(), file->elapsed(), file_name, result, o.disasm);
 			}
 		}
-		file->close();
+        if(file)file->close();
 	}
+
+    Msg("[painter_shader_cache] phase=read result=%s name=%s path=%s key=%s source_crc=%08x generated=%u",
+        SUCCEEDED(_result)?"hit":painterCacheRead,name,file_name,sh_name,source_crc,unsigned(useGeneratedShaderCache));
 
     // Use the same packaged layout, active settings key and source/bytecode CRCs
     // as the original burn seeds. Special entry points and ad-hoc macro lists

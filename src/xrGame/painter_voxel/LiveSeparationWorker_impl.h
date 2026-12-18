@@ -3,6 +3,7 @@
 // All substantial work stays on this bounded CPU worker. No engine objects,
 // Lua calls, physics shells or renderer allocations are accessed here.
 #include <mutex>
+#include "NativeStumpPacket.h"
 #include "RemainingConnectivity.h"
 #include "PartOwnerDecision.h"
 #include "ShortMinMax.h"
@@ -2590,9 +2591,16 @@ std::shared_ptr<SeparationPreparation>prepare_separation_async(std::shared_ptr<c
      // P1.5: the job's cancel flag is visible to every stage (and to the helper
      // threads of sep::parallel); P1.3: warm builds yield while it runs.
      const sep::CancelScope cancelScope(job.state->progress.cancel_flag());const sep::ActiveJob activeJob;
+     const SeparationOutput* published_preview=nullptr; // state retains the preview through final publication
      std::shared_ptr<const SeparationOutput>result=job.snapshot->prepare_separation_flight(*job.input,[&](const char*phase,std::uint32_t component,std::uint16_t bone){job.state->progress.checkpoint(phase,component,bone);},
-      [&](std::shared_ptr<const SeparationOutput> early){std::lock_guard<std::mutex> lock(job.state->mutex);
+      [&](std::shared_ptr<const SeparationOutput> early){
+       published_preview=early.get();
+       // prepare_separation creates a mutable output and this is its first publication.
+       if(job.input->native_stump_slots)prepare_native_stump(*std::const_pointer_cast<SeparationOutput>(early),job.input->native_stump_slots);
+       std::lock_guard<std::mutex> lock(job.state->mutex);
        if(!job.state->progress.canceled())job.state->flight=std::move(early);});
+     if(result && result.get()!=published_preview && job.input->native_stump_slots && !job.state->progress.canceled())
+      prepare_native_stump(*std::const_pointer_cast<SeparationOutput>(result),job.input->native_stump_slots);
      if(!result){job.failure->error=outOfMemoryText;result=job.failure;}
      job.state->progress.finish();
      std::lock_guard<std::mutex>lock(job.state->mutex);job.state->output=std::move(result);

@@ -333,6 +333,7 @@ namespace {
         static thread_local ShaderLoadDisplay* active;
         ULONGLONG started=GetTickCount64(),last=0;
         unsigned lastCount=~0u;
+        bool cancelled=false,pumping=false;
         ShaderLoadDisplay* previous=active;
         ShaderLoadDisplay(){ active=this; }
         ~ShaderLoadDisplay(){ active=previous; }
@@ -340,11 +341,33 @@ namespace {
     thread_local ShaderLoadDisplay* ShaderLoadDisplay::active=nullptr;
 }
 
+// Only service window messages here. Engine events/loading callbacks must unwind
+// to their existing owner boundary before disconnect/quit destroys anything.
+bool PainterShaderLoadContinue()
+{
+    auto* display=ShaderLoadDisplay::active;
+    if(!display)return true;
+    if(display->pumping)return !display->cancelled;
+    display->pumping=true;
+    for(unsigned i=0;i<64;++i) {
+        MSG message{};
+        if(!PeekMessage(&message,nullptr,0,0,PM_REMOVE))break;
+        if(message.message==WM_QUIT) {
+            Engine.Event.Defer("KERNEL:disconnect");Engine.Event.Defer("KERNEL:quit");
+            display->cancelled=true;break;
+        }
+        TranslateMessage(&message);DispatchMessage(&message);
+    }
+    if(Engine.Event.Peek("KERNEL:quit"))display->cancelled=true;
+    display->pumping=false;
+    return !display->cancelled;
+}
+
 // Called on the load owner only, after releasing all scheduler locks.
 void PainterShaderLoadProgress(unsigned done,unsigned total)
 {
     auto* display=ShaderLoadDisplay::active;
-    if (!display || !pApp || !total || done>=total) return;
+    if (!display || !PainterShaderLoadContinue() || !pApp || !total || done>=total) return;
     const auto now=GetTickCount64();
     if (now-display->started<500 || (display->last && now-display->last<250) || done==display->lastCount) return;
     if (dxRenderDeviceRender::Instance().GetDeviceState()!=IRenderDeviceRender::dsOK) return;
@@ -375,6 +398,11 @@ void CRender::level_Load(IReader* fs)
     if (!g_dedicated_server) {
         ShaderLoadDisplay display;
         PainterParallelWarmShaders();
+        if(display.cancelled) {
+            dxRenderDeviceRender::Instance().Resources->DeferredLoad(FALSE);
+            pApp->LoadEnd();
+            return;
+        }
     }
 	IReader* chunk;
     PainterSpruceCard::forget();

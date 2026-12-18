@@ -139,6 +139,11 @@ bool IGame_Level::Load(u32 dwNum)
 
 	// Render-level Load
 	Render->level_Load(LL_Stream);
+    // A loading-window close is deferred; unwind before loading game objects.
+    if(Engine.Event.Peek("KERNEL:quit")) {
+        FS.r_close(LL_Stream);
+        return false;
+    }
 	// tscreate.FrameEnd ();
 	// Msg ("* S-CREATE: %f ms, %d times",tscreate.result,tscreate.count);
 

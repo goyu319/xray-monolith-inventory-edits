@@ -16,6 +16,7 @@
 #include "../../xrEngine/shader_bus.h"
 
 #include "dxRenderDeviceRender.h"
+#include "PainterAtmosState.h" // Painter V13: Atmospherics RC8 blood decals
 
 #include "svp_constants.h"
 
@@ -35,6 +36,14 @@ BIND_DECLARE(wvp);
 // A low-detail material can omit the entire frame constant buffer. The pooled
 // interior reads the camera matrix and reflects the other, unused declarations.
 static R_constant_setup* interiorHemiFaceBinding(const char* name);
+extern int ps_painter_wound_color;
+static class cl_painter_wound_color : public R_constant_setup
+{
+    void setup(R_constant* c) override
+    {
+        RCache.set_c(c, float(ps_painter_wound_color) * 0.01f, 0.f, 0.f, 0.f);
+    }
+} binder_painter_wound_color;
 bool PainterBindInteriorViewConstant(R_constant& c)
 {
     if (c.type != RC_float)
@@ -43,6 +52,11 @@ bool PainterBindInteriorViewConstant(R_constant& c)
         return true;
     if ((c.destination & 0xff) == RC_dest_pixel && c.ps.cls == RC_1x4 && c.ps.size == 16)
     {
+        if (!xr_strcmp(*c.name, "painter_wound_color"))
+        {
+            c.handler = &binder_painter_wound_color;
+            return true;
+        }
         if (R_constant_setup* binding = interiorHemiFaceBinding(*c.name))
         {
             c.handler = binding;
@@ -1855,6 +1869,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("painter_air_map", &binder_painter_air_map); // firerework
 	r_Constant("painter_air_k", &binder_painter_air_k);
 	r_Constant("painter_air_color", &binder_painter_air_color);
+	r_Constant("painter_wound_color", &binder_painter_wound_color);
 #endif
 	r_Constant("ssfx_pom", &ssfx_pom);
 
@@ -1881,6 +1896,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_wpn_dof_1", &ssfx_wpn_dof_1);
 	r_Constant("ssfx_wpn_dof_2", &ssfx_wpn_dof_2);
 	r_Constant("ssfx_blood_decals", &ssfx_blood_decals);
+	r_Constant("painter_atmos_fixup", painter_atmos_fixup_binder()); // Painter V13: Atmospherics RC8 blood decals
 	r_Constant("ssfx_hud_drops_1", &ssfx_hud_drops_1);
 	r_Constant("ssfx_hud_drops_2", &ssfx_hud_drops_2);
 	r_Constant("ssfx_lightsetup_1", &ssfx_lightsetup_1);

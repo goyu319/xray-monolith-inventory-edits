@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "../Layers/xrRender/BloodNativeProfile.h"
 #include "raypick.h"
+#include "PainterStaticWallmarkHit.h"
 #include "level.h"
 
 CRayPick::CRayPick()
@@ -56,4 +57,18 @@ Fvector CRayPick::get_normal()
         return Fvector().mknormal(V[T->verts[0]], V[T->verts[1]], V[T->verts[2]]);
     }
     return Fvector().set(0, 0, 0);
+}
+
+bool CRayPick::query_blood_static()
+{
+    const bool found = query();
+    auto& hit = PainterStaticWallmarkHit::last();
+    hit.triangles = nullptr;
+    if (found && flags == collide::rqtStatic && result.element >= 0)
+    {
+        auto& space = Level().ObjectSpace;
+        hit = {space.GetStaticTris(), space.GetStaticVerts(), Level().PainterWorldCookie(), Device.dwFrame,
+            start_position, direction, range, result.element, result.range};
+    }
+    return found;
 }

@@ -55,6 +55,9 @@ float ps_painter_fire_burn_time = 1.f; // how long a burning patch burns, times 
 float ps_painter_fire_pool_time = 1.f; // how long a thrown bottle's pool burns, times its own time (the Fire menu)
 float ps_painter_fire_burnt_minutes = 0.f; // how long what burnt stays burnt (minutes of play); 0 = until the level is left
 int ps_painter_fire_quality = 2; // 0 low, 1 medium, 2 high: steps through the flames, sparks, haze
+int ps_painter_fire_min_steps = 30;
+int ps_painter_fire_screen_fill_cap = 0;
+int ps_painter_fire_screen_fill_floor = 40;
 int ps_painter_fire_embers = 1;
 int ps_painter_fire_haze = 1;
 int ps_painter_fire_burnt = 1;   // burnt ground and burnt-away grass
@@ -67,10 +70,42 @@ extern Fvector4 ps_s3ds_param_3;
 extern int ps_markswitch_current;
 namespace PainterFire
 {
+namespace
+{
+// A shader bus lane, kept once found (bus lanes are never removed); one that is not registered yet is looked for at most
+// once a frame.
+const ShaderBus::lane* scopeLane(LPCSTR id,std::atomic<const ShaderBus::lane*>& known,std::atomic<u32>& lastLookup)
+{
+    if(const ShaderBus::lane* l=known.load(std::memory_order_acquire))return l;
+    if(lastLookup.exchange(Device.dwFrame,std::memory_order_relaxed)==Device.dwFrame)return nullptr;
+    const ShaderBus::lane* l=ShaderBus::find(id);
+    if(l)known.store(l,std::memory_order_release);
+    return l;
+}
+// The 3D scope's image type (s3ds_param_3.x: 0 optical, 1 night vision, 2 and 3 thermal) and its Mark Switch mark.
+// 3D Shader Scopes 5.03 and later write them to the shader bus lanes s3ds_image.x and s3ds_marks.x and set s3ds_ready;
+// the console values s3ds_param_3 and markswitch_current then keep whatever they held before.
+void scopeImage(int& type,int& mark)
+{
+    static std::atomic<const ShaderBus::lane*> ready{nullptr},image{nullptr},marks{nullptr};
+    static std::atomic<u32> readyLookup{u32(-1)},imageLookup{u32(-1)},marksLookup{u32(-1)};
+    const ShaderBus::lane* r=scopeLane("s3ds_ready",ready,readyLookup);
+    if(r && r->bound.x>.5f){
+        const ShaderBus::lane* i=scopeLane("s3ds_image",image,imageLookup);
+        const ShaderBus::lane* m=scopeLane("s3ds_marks",marks,marksLookup);
+        type=i?int(i->bound.x):0;
+        mark=m?int(m->bound.x):0;
+        return;
+    }
+    type=int(ps_s3ds_param_3.x);
+    mark=ps_markswitch_current;
+}
+}
 bool thermalViewPossible()
 {
-    const int optic=int(ps_s3ds_param_3.x);
-    return ps_r2_heatvision>0 || (scope_3D_fake_enabled && ps_markswitch_current<2 && (optic==2 || optic==3));
+    int optic=0,mark=0;
+    scopeImage(optic,mark);
+    return ps_r2_heatvision>0 || (scope_3D_fake_enabled && mark<2 && (optic==2 || optic==3));
 }
 void PrepareHeatTarget(const ref_rt& native,bool needed);
 void clearState(bool leavingLevel);
@@ -174,8 +209,8 @@ const char* heatNames[HeatCount]={"painter\\fire_vol_ir","painter\\fire_vol_dry_
 
 void beginFireHeat()
 {
-    // GOYU: this renderer has no separate list of camera-attached scope parts; the scope lens list covers it
-    const bool scope=thermalViewPossible() && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty();
+    const bool scope=thermalViewPossible() && (!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() ||
+        !RImplementation.GMBase.RGraph.mapScopeCamAttachedSorted.empty());
     if(scope && ps_r2_heatvision<=0)PrepareHeatTarget(RImplementation.Target->rt_Heat,true);
     fireHeatBound=(ps_r2_heatvision>0 || scope) && fireHeatRT && fireHeatRT->pRT;
     if(fireHeatBound) oldFireRT=RCache.get_RT(3);
@@ -5855,6 +5890,56 @@ void renderFlames()
 	const float fireShare = fireScreens > 2.f ? 2.f / fireScreens : 1.f;
 	const float puffShare = puffScreens > 2.f ? 2.f / puffScreens : 1.f;
 
+	const float quality = qualityK();
+	const bool crowded = count > 40 || fireShare < 1.f;
+	const auto adaptiveSteps = [](float onScreen, float qualityScale, float cover, float share)
+	{
+		const float want = clampr((16.f + 90.f * onScreen) * qualityScale, 10.f, 96.f * qualityScale);
+		const float least = _min(share < 1.f ? 6.f : 10.f, want);
+		return float(iFloor(clampr(24.f * qualityScale * share / _max(cover, .01f), least, want)));
+	};
+	const auto calmSteps = [quality](float metres, float cover)
+	{
+		float desired = 10.f;
+		if (metres <= 2.f) desired = 96.f;
+		else if (metres <= 10.f) desired = 96.f - 6.f * (metres - 2.f);
+		else if (metres <= 20.f) desired = 48.f - 1.8f * (metres - 10.f);
+		else if (metres < 30.f) desired = 30.f - 2.f * (metres - 20.f);
+		const float steps = _max(10.f, float(iFloor(desired * quality + .5f)));
+		if (!ps_painter_fire_screen_fill_cap) return steps;
+		const float limit = float(iFloor(float(ps_painter_fire_screen_fill_floor) / clampr(cover, .01f, 1.f)));
+		return _min(steps, limit);
+	};
+	static xr_vector<float> fireSteps;
+	if (crowded && count > 0)
+	{
+		fireSteps.resize(count);
+		const float busyQuality = quality * (count > 100 ? .55f : count > 40 ? .75f : 1.f);
+		float remainingCut = 0.f;
+		for (u32 i = 0; i < count; ++i)
+		{
+			const float distance = _sqrt(list[i].f->dist2);
+			const float onScreen = boxes[i].H / _max(distance, .5f);
+			const float cover = fireCover[i];
+			const float calm = calmSteps(distance, cover);
+			fireSteps[i] = calm;
+			remainingCut += cover * (calm - adaptiveSteps(onScreen, busyQuality, cover, fireShare));
+		}
+		// Spend the release's screen budget on nearer flames first. Keep the closest
+		// tier at its calm count even when the floor prevents enough distant cuts.
+		const float nearestDistanceSq = list.back().f->dist2;
+		const float minimum = _max(float(ps_painter_fire_min_steps), fireShare < 1.f ? 6.f : 10.f);
+		for (u32 i = 0; i < count && remainingCut > .00001f && list[i].f->dist2 > nearestDistanceSq && list[i].f->dist2 > 4.f; ++i)
+		{
+			const float cover = fireCover[i];
+			if (cover <= 0.f) continue;
+			const float available = _max(fireSteps[i] - minimum, 0.f);
+			const float cut = _min(available, std::ceil(remainingCut / cover));
+			fireSteps[i] -= cut;
+			remainingCut -= cut * cover;
+		}
+	}
+
 	// The smoke puffs go in between the fires by distance, far ones first: every fire asks for the puffs that lie behind it
 	// before it is drawn itself.
 	u32 pn = 0;
@@ -5872,8 +5957,16 @@ void renderFlames()
 			const Puff& p = *pl[pn];
 			const float onScreen = p.radius / _max(_sqrt(p.dist2), .5f);
 			const float want = clampr(4.f + 12.f * onScreen, 4.f, most);
-			// a puff that fills the screen: 5 (the shader makes 6 of them, without the finest billows)
-			const float steps = float(iFloor(clampr(5.f * puffShare / _max(puffCover[pn], .01f), 4.f, want)));
+			const float releasedSteps = float(iFloor(clampr(5.f * puffShare / _max(puffCover[pn], .01f), 4.f, want)));
+			float steps = releasedSteps;
+			// Keep extra samples for the two nearest large puffs. The rest use the shared budget.
+			if (pcount - pn <= 2)
+			{
+				const float closeMost = _min(most, 8.f);
+				const float closeWeight = clampr((onScreen - .6f) / .4f, 0.f, 1.f);
+				const float closeSteps = float(iFloor(4.f + (closeMost - 4.f) * closeWeight + .5f));
+				steps = _max(releasedSteps, closeSteps);
+			}
 			suspendFireHeat();
 			RCache.set_Shader(shSmoke);
 			RCache.set_Geometry(geom);
@@ -5899,12 +5992,7 @@ void renderFlames()
 		const float blend = d.frame - float(i0);
 		// the nearer and bigger on the screen, the more steps through it and the finer its volume
 		const float onScreen = b.H / _max(_sqrt(f.dist2), .5f);
-		const float qk = qualityK() * (count > 100 ? .55f : count > 40 ? .75f : 1.f);
-		const float want = clampr((16.f + 90.f * onScreen) * qk, 10.f, 96.f * qk);
-		// ... held to what it costs: a box that fills the screen gets no more than 24 steps (times the detail setting);
-		// boxes that together fill more than two screens share that, down to 6 steps each
-		const float least = _min(fireShare < 1.f ? 6.f : 10.f, want);
-		const float steps = float(iFloor(clampr(24.f * qk * fireShare / _max(fireCover[i], .01f), least, want)));
+		const float steps = crowded ? fireSteps[i] : calmSteps(_sqrt(f.dist2), fireCover[i]);
 		const float coarse = onScreen < (ps_painter_fire_quality <= 0 ? .35f : .12f) ? 1.f : 0.f;
 		if(b.wrapThickness>0.f) setHeatProgram(shColumnWrap,HeatWrap);
         else if (k.coarsePaired) setHeatProgram(!b.smoke && b.proxyCull ? shVolDryPair : shVolPair,!b.smoke && b.proxyCull ? HeatDryPair : HeatPair);
@@ -5956,7 +6044,8 @@ void renderFlames()
 		// a fire drawn smaller or bigger than it was baked keeps its look: what a metre of it does scales with it
 		const float is = 1.f / _max(f.scale, .05f);
 		RCache.set_c("painter_vol_amt", k.amount[0] * is, k.amount[1] * is, k.amount[2] * is, d.fade);
-		RCache.set_c("painter_vol_k", exposure * b.dull, b.smokeK, b.albedo, 1.f / lutHeat);
+		const float samplePhase = dlss::Active() && ps_r2_heatvision <= 0 ? float((Device.dwFrame * 2654435769u) >> 8) * (1.f / 16777216.f) : 0.f;
+		RCache.set_c("painter_vol_k", exposure * b.dull, b.smokeK, b.albedo, samplePhase);
 		// x: baked against a wall (its far side); y: where in the box a ceiling ends the fire (0 = none)
 		RCache.set_c("painter_vol_lut", k.wall ? 1.f : 0.f, f.cap != 0.f ? clampr((f.cap - b.O.y) * ih, .02f, 1.f) : 0.f, f.air, d.front.join); // z: its soft bottom
         RCache.set_c("painter_vol_front_peer", d.front.peerX, d.front.peerY, d.front.peerZ, d.front.invRadius);

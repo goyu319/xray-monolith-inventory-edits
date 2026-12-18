@@ -696,6 +696,31 @@ void CRenderTarget::phase_combine()
 		}
 	}
 
+	// firerework: the fire's own smoky air over the lit world - before the transparent things and the flames
+	if (PainterFire::AirWanted())
+	{
+		PIX_EVENT(painter_fire_air);
+		if (!RImplementation.o.dx10_msaa)
+			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
+		else
+			u_setrt(rt_Generic_0_r, 0, 0, RImplementation.Target->rt_MSAADepth->pZRT);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		const float aw = float(RenderScreenWidth()), ah = float(RenderScreenHeight());
+		u32 airOffset = 0;
+		FVF::TL* apv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, airOffset);
+		apv->set(0, ah, EPS_S, 1.0f, 0xffffffff, 0.0f, 1.0f); apv++;
+		apv->set(0, 0, EPS_S, 1.0f, 0xffffffff, 0.0f, 0.0f); apv++;
+		apv->set(aw, ah, EPS_S, 1.0f, 0xffffffff, 1.0f, 1.0f); apv++;
+		apv->set(aw, 0, EPS_S, 1.0f, 0xffffffff, 1.0f, 0.0f); apv++;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		if (PainterFire::RenderAir())
+		{
+			RCache.set_Geometry(g_combine);
+			RCache.Render(D3DPT_TRIANGLELIST, airOffset, 0, 4, 0, 2);
+		}
+	}
+
 	// Forward rendering
 	timers.begin(svp_stats::SEC_C_FWD);
 	{

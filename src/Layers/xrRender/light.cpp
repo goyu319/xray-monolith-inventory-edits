@@ -23,6 +23,8 @@ light::light()
 	flags.bFireSource = false;
 	flags.bFireDetailed = false;
 	flags.bOrtho = false;
+	flags.bFireSource = false;
+	flags.bFireDetailed = false;
 	position_internal.set(0, -1000, 0);
 	position.set(position_internal);
 	direction_internal.set(0, -1, 0);

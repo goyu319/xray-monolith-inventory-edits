@@ -5,6 +5,7 @@
 #include "PainterWallmarkOwnership.h"
 #include "ResourceManager.h"
 #include "PainterSoftShader.h"
+#include "PainterAtmosState.h" // Painter V13: Atmospherics RC8 blood decals
 #include "BloodNativeProfile.h"
 #include "PainterWallmarkTear.h" // maskdecal: a value-3 piece's tear set for its decals
 namespace PainterWallmarkMask {
@@ -63,6 +64,8 @@ inline bool Prepare(CResourceManager&resources,const std::shared_ptr<PainterRemo
                     c->handler=PainterBloodDecalControls();
                     continue;
                 }
+                // Atmospherics RC8: BloodEngine's decal pass switch (PainterAtmosState.h), also where the installed decal lacks it
+                if(!xr_strcmp(*c->name,"painter_atmos_fixup")&&c->type==RC_float){c->handler=painter_atmos_fixup_binder();continue;}
                 auto*prior=old->constants?old->constants->get(*c->name):nullptr;
                 if(!prior||prior->type!=c->type){reason="wallmark_mask_constant";return false;}
                 c->handler=prior->handler;

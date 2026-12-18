@@ -410,6 +410,13 @@ void dxRenderDeviceRender::ResourcesDeferredUnload()
 	Resources->DeferredUnload();
 }
 
+#ifdef USE_DX11
+bool dxRenderDeviceRender::PainterBloodWallmarkBaseOnly()
+{
+	return Resources && Resources->PainterBloodWallmarkBaseOnly();
+}
+#endif
+
 void dxRenderDeviceRender::ResourcesPrefetchCreateTexture(LPCSTR name)
 {
 #if defined(USE_DX10) || defined(USE_DX11)

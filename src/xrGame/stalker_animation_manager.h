@@ -12,6 +12,7 @@
 #include "stalker_animation_script.h"
 #include "ai_monster_space.h"
 #include "graph_engine_space.h"
+#include <atomic>
 
 class CMotionDef;
 class CBlend;
@@ -71,6 +72,7 @@ private:
 	bool m_call_script_callback;
 	bool m_call_global_callback;
 	bool m_start_new_script_animation;
+	std::atomic_bool m_painter_wounded_pose{false};
 
 #ifdef USE_HEAD_BONE_PART_FAKE
 private:
@@ -211,6 +213,7 @@ public:
 	IC CStalkerAnimationPair& torso();
 	IC CStalkerAnimationPair& legs();
 	IC CStalkerAnimationPair& script();
+	bool painter_wounded_pose() const { return m_painter_wounded_pose.load(std::memory_order_relaxed); }
 	IC CAI_Stalker& object() const;
 	IC const float& target_speed() const;
 	IC const bool& special_danger_move() const;

@@ -74,6 +74,7 @@
 #endif
 #include "hud_model_prefetch.h"
 #include "painter_stream/NativeStream.h"
+namespace painter_gut_spill { void update_live(); }
 #include "painter_stream/PrefetchWait.h"
 #include "../xrEngine/PainterLifetimeCookie.h"
 #include "PainterBurnHost.h"
@@ -95,8 +96,6 @@ BOOL spawn_antifreeze = TRUE;
 BOOL painter_spawn_stream = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
 static HANDLE prefetch_thread_signal;
-// set by the prefetch thread when it has left, so the level can wait for it before freeing what it uses
-static HANDLE prefetch_thread_done = nullptr;
 
 static void unpausePrefetchThreadSignal()
 {
@@ -405,13 +404,10 @@ CLevel::~CLevel()
     xr_delete(game_events);
 
 #ifdef SPAWN_ANTIFREEZE
-    // The prefetch thread loads models and writes to these queues. Stop it and wait until it has left
-    // before freeing them: it used to go on loading models while the level and the model pool were
-    // torn down, which corrupted the heap on a quit shortly after a load.
-    closeSignal = true; // signal ProcessPrefetchEvents thread to exit
-    unpausePrefetchThreadSignal();
-    if (prefetch_thread_done && WaitForSingleObject(prefetch_thread_done, 60000) != WAIT_OBJECT_0)
-        Msg("! the model prefetch thread did not stop within a minute");
+    // The prefetch thread loads models and writes to these queues. PainterStopSpawnPrefetch() at the top of the
+    // destructor stopped it and joined it before any queue, renderer or world data was freed: it used to go on
+    // loading models while the level and the model pool were torn down, which corrupted the heap on a quit
+    // shortly after a load.
     xr_delete(spawn_events);
     xr_delete(spawn_events_data);
     xr_delete(prefetch_events);
@@ -662,7 +658,6 @@ void CLevel::ProcessPrefetchEvents(void* args)
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] closeSignal received, destroying thread");
             closePrefetchThreadSignal();
             delete events;
-            SetEvent(prefetch_thread_done);
             return;
         }
 
@@ -828,7 +823,7 @@ bool CLevel::PainterDispatchSpawn(const NET_Event& E)
 
 void CLevel::ProcessSpawnEvents()
 {
-    PROF_EVENT("ProcessSpawnEvents");
+    PROF_EVENT("ProcessSpawnEvents", PROF_CAT(GameLogic));
     xr_vector<NET_Event> events;
     {
         xrSRWLockGuard guard(prefetch_lock);
@@ -888,7 +883,25 @@ void CLevel::ProcessGameEvents()
             }
 //AVO: spawn antifreeze implementation, originally by alpet, reritten by demonized
 #ifdef SPAWN_ANTIFREEZE
-			if (spawn_antifreeze && g_bootComplete&&(!m_painter_spawn_stream||m_painter_spawn_stream->Ordinary(painter_event)))
+			// An item created straight into the inventory of an object already on the level (a script's alife():clone_weapon +
+			// register, or alife_create with a parent) takes demonized's postponed spawn again, as on the stock exe. GAMMA's
+			// scope attach / detach replaces the weapon this way: the new weapon is sent first, the old one's reject / destroy
+			// right after it. Postponed, the old weapon leaves its slot first and CInventory::Take puts the new one into the
+			// free slot; spawned at once it found the slot taken and went to the backpack. NPCs coming into range, parentless
+			// spawns and spawns the stream holds for a waiting object (Admit above) are unchanged.
+			bool painter_inventory_spawn = false;
+			if (M_SPAWN == ID && m_painter_spawn_stream && !m_painter_spawn_stream->Ordinary(painter_event))
+			{
+				u16 painter_parent_id;
+				shared_str painter_section;
+				GetSpawnInfo(P, painter_parent_id, painter_section);
+				if (painter_parent_id != 0xffff)
+				{
+					CObject* painter_parent = Objects.net_Find(painter_parent_id);
+					painter_inventory_spawn = painter_parent && !painter_parent->getDestroy();
+				}
+			}
+			if (spawn_antifreeze && g_bootComplete&&(!m_painter_spawn_stream||m_painter_spawn_stream->Ordinary(painter_event)||painter_inventory_spawn))
 			{
 				// Postpone M_EVENT for postponed spawns
 				//if (M_EVENT == ID && PostponedSpawn(dest))
@@ -1295,6 +1308,7 @@ void CLevel::OnFrame()
             GameTaskManager().UpdateTasks();
 	}
 
+    painter_gut_spill::update_live();
 	// Inherited update
 	{
 		PERF_SCOPE("load_tail_level", "level object update", Device.dwFrame);

@@ -7,7 +7,9 @@
 #include	"AnimationKeyCalculate.h"
 #include	"SkeletonX.h"
 #include	"../../xrEngine/fmesh.h"
-#include	"../../xrEngine/IGame_Persistent.h"
+#include "PainterWoundedBank.h"
+#include "../../Include/xrRender/PainterWoundedAnimation.h"
+#include "PainterDeathStumbleBank.h"
 #ifdef DEBUG
 #include	"../../xrcore/dump_string.h"
 #endif
@@ -192,6 +194,26 @@ MotionID CKinematicsAnimated::LL_MotionID(LPCSTR B)
 		}
 	}
 	return motion_ID;
+}
+
+MotionID CKinematicsAnimated::LL_PrivateDeathMotionID(LPCSTR name)
+{
+	for (u16 slot = 0; slot < m_Motions.size(); ++slot)
+	{
+		auto& motions = m_Motions[slot].motions;
+		if (strcmp(motions.id().c_str(), painter_death_bank::CacheKey) != 0)
+			continue;
+		const auto& map = *motions.motion_map();
+		const auto entry = map.find(LPSTR(name));
+		if (entry != map.end())
+		{
+			MotionID motion;
+			motion.set(slot, entry->second);
+			return motion;
+		}
+		break;
+	}
+	return MotionID();
 }
 
 u16 CKinematicsAnimated::LL_PartID(LPCSTR B)
@@ -897,6 +919,7 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 		for (auto it = extra_anims.begin(); it != extra_anims.end(); ++it)
 			loadOMF(it->name.c_str());
 	};
+	bool painter_stalker_refs = false;
 	const auto load_motion_refs = [&](xr_vector<xr_string> const& refs)
 	{
 		bool has_stalker = false;
@@ -906,7 +929,10 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 			if (strstr(refs[k].c_str(), "\\*.omf"))
 				continue;
 			if (strstr(refs[k].c_str(), "stalker_animation"))
+			{
 				has_stalker = true;
+				painter_stalker_refs = true;
+			}
 			if (painter_faction_bank(refs[k].c_str()))
 				last_faction = int(k);
 		}
@@ -988,6 +1014,59 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 		m_Partition = &s_fatal_partition;
 		IBlend_Startup();
 		return;
+	}
+
+	// The optional local bank is tied to the authoring rig and motion payload.
+	// Preserve bank ordering and ignore a mismatched or absent private asset.
+	string_path painter_bank_file;
+	if (painter_stalker_refs && !m_Motions.empty() && m_Motions.size() < MAX_ANIM_SLOT &&
+	    FS.exist(painter_bank_file, "$game_meshes$", painter_death_bank::Path) &&
+	    painter_death_bank::compatible(*bones))
+	{
+		const auto key = painter_death_bank::CacheKey;
+		if (g_pMotionsContainer->has(key))
+		{
+			m_Motions.push_back(SMotionsSlot());
+			if (!m_Motions.back().motions.create(key, nullptr, bones))
+				m_Motions.pop_back();
+		}
+		else if (auto* bank = FS.r_open(painter_bank_file))
+		{
+			if (bank->length() == painter_death_bank::Size &&
+			    crc32(bank->pointer(), painter_death_bank::Size) == painter_death_bank::Crc)
+			{
+				m_Motions.push_back(SMotionsSlot());
+				if (!m_Motions.back().motions.create(key, bank, bones))
+					m_Motions.pop_back();
+			}
+			FS.r_close(bank);
+		}
+	}
+
+	// Wounded clips are optional and share only a verified compatible rig.
+	string_path wounded_bank_file;
+	if (painter_stalker_refs && !m_Motions.empty() && m_Motions.size() < MAX_ANIM_SLOT &&
+	    FS.exist(wounded_bank_file, "$game_meshes$", painter_wounded_bank::Path) &&
+	    painter_wounded_bank::compatible(*bones))
+	{
+		const auto key = painter_wounded_bank::CacheKey;
+		if (g_pMotionsContainer->has(key))
+		{
+			m_Motions.push_back(SMotionsSlot());
+			if (!m_Motions.back().motions.create(key, nullptr, bones))
+				m_Motions.pop_back();
+		}
+		else if (auto* bank = FS.r_open(wounded_bank_file))
+		{
+			if (bank->length() == painter_wounded_bank::Size &&
+			    crc32(bank->pointer(), painter_wounded_bank::Size) == painter_wounded_bank::Crc)
+			{
+				m_Motions.push_back(SMotionsSlot());
+				if (!m_Motions.back().motions.create(key, bank, bones))
+					m_Motions.pop_back();
+			}
+			FS.r_close(bank);
+		}
 	}
 
 	m_Partition = m_Motions[0].motions.partition();
@@ -1222,4 +1301,92 @@ CBlend* CKinematicsAnimated::PlayFX_Safe(LPCSTR N, float power_scale)
 	if (motion_ID.valid())
 		return PlayFX(motion_ID, power_scale);
 	return nullptr;
+}
+
+#include "../../Include/xrRender/PainterDeathStumbleAnimation.h"
+#include "PainterDeathStumbleUpperMix.inl"
+namespace death_stumble
+{
+MotionID pinned_private_motion(IKinematicsAnimated& animated, LPCSTR name)
+{
+	return static_cast<CKinematicsAnimated&>(animated).LL_PrivateDeathMotionID(name);
+}
+
+bool predict_foot(IKinematicsAnimated& visual, const CBlend& blend, u16 bone,
+	float time, float yaw, Fvector& point)
+{
+	auto& animated = static_cast<CKinematicsAnimated&>(visual);
+	IKinematics& skeleton = animated;
+	// Read only the actual clip keys on the ankle's parent chain.
+	// Do not move the clip clock or invoke visual and physics callbacks.
+	u16 chain[12];
+	unsigned count = 0;
+	for (u16 part = bone; part != BI_NONE; part = skeleton.LL_GetData(part).GetParentID())
+	{
+		if (count == sizeof(chain) / sizeof(chain[0]) || part >= skeleton.LL_BoneCount())
+			return false;
+		chain[count++] = part;
+	}
+	if (!count || chain[count - 1] != 0)
+		return false;
+
+	CBlend sample = blend;
+	sample.timeCurrent = time;
+	Fmatrix pose = Fidentity;
+	while (count)
+	{
+		const u16 part = chain[--count];
+		const CMotion& local = *animated.LL_GetMotion(sample.motionID, part);
+		if (!local.get_count() || time >= float(local.get_count()) * SAMPLE_SPF)
+			return false;
+		CKey key;
+		Dequantize(key, sample, local);
+		if (part == 0)
+			key.Q.rotation(Fvector().set(0.f, 1.f, 0.f), yaw);
+		Fmatrix local_pose;
+		local_pose.mk_xform(key.Q, key.T);
+		Fmatrix combined;
+		combined.mul_43(pose, local_pose);
+		pose = combined;
+	}
+	point = pose.c;
+	return _valid(point);
+}
+}
+
+namespace death_stumble
+{
+MotionID pinned_private_wounded_motion(IKinematicsAnimated& animated, LPCSTR name)
+{
+	if (!name || !*name)
+		return MotionID();
+
+	auto& model = static_cast<CKinematicsAnimated&>(animated);
+	for (u16 slot = 0; slot < model.LL_MotionsSlotCount(); ++slot)
+	{
+		const auto& motions = model.LL_MotionsSlot(slot);
+		if (strcmp(motions.id().c_str(), painter_wounded_bank::CacheKey) != 0)
+			continue;
+		const auto& cycles = *motions.motion_map();
+		const auto row = cycles.find(LPSTR(name));
+		if (row == cycles.end())
+			return MotionID();
+		MotionID result;
+		result.set(slot, row->second);
+		return result;
+	}
+	return MotionID();
+}
+
+bool is_pinned_private_wounded_motion(IKinematicsAnimated& animated, MotionID motion)
+{
+	if (!motion.valid())
+		return false;
+	auto& model = static_cast<CKinematicsAnimated&>(animated);
+	if (motion.slot >= model.LL_MotionsSlotCount())
+		return false;
+	const auto& bank = model.LL_MotionsSlot(motion.slot);
+	return strcmp(bank.id().c_str(), painter_wounded_bank::CacheKey) == 0 &&
+		motion.idx < bank.motion_defs()->size();
+}
 }

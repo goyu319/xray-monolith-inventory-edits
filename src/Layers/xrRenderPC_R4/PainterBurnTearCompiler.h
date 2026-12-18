@@ -29,6 +29,9 @@ struct Bound {const char* name; unsigned slot, count; D3D_SHADER_INPUT_TYPE type
 // Effective source, compiler, result and render-target format are qualified together.
 inline const char* certifiedProfile(unsigned samples,const std::string& semantic) {
     if(const auto* result=volumeProfile(samples,semantic))return result;
+    if(samples==1 && semantic=="307daa42295ae4c5d1de8e03be5fa30549114d1c980d72679092808b20722e11")return "cc0a7d7eb4fc6cd571361cd3140b4573c2bc5cfb66d6c7fb891f514cd78be4db";
+    if(samples==2 && semantic=="391164c5d2400de7064dde1417f3d39c0977e97d8d23e47459f47a6b1b1a0f89")return "cc0a7d7eb4fc6cd571361cd3140b4573c2bc5cfb66d6c7fb891f514cd78be4db";
+    if(samples==4 && semantic=="176e6a3319d902136dfc366656b4f3465544f368d29f5b75f20ac98b7de73d89")return "cc0a7d7eb4fc6cd571361cd3140b4573c2bc5cfb66d6c7fb891f514cd78be4db";
     if(samples==1 && semantic=="a4bdf9ec4748e0b118f63b0e339d350a6e3fcd4438efcd78f52d458c2ddd5d92")return "e86847c1bad803f4838124efab528cae7f09e2f1dcdc74e68ea782f58ca85998"; // skinfast
     if(samples==2 && semantic=="7b0e7942c71fd6a8c1ea3b7bebddbf1fa351d548443b0244c7614ab676e947d3")return "782a9af3b8aa76bdbbb753aa56baeb1e938a8db0a0d72afd4927f9950cb943ca"; // skinfast
     if(samples==4 && semantic=="abbb8b338d5de6320ab37db4366cb4081d73580e27dc08b0c4e0aec1b99eb56b")return "782a9af3b8aa76bdbbb753aa56baeb1e938a8db0a0d72afd4927f9950cb943ca"; // skinfast
@@ -58,6 +61,8 @@ inline Recipe capture(Cache& cache,const char* name,const char* entry,const char
     const char* nativeNames[]={"L_hotness","ssfx_blood_decals","painter_blood_clock","painter_blood_target","painter_burn_bake","painter_burn_meta","painter_burn_draw"};
     const int registers[]={11,13,14,15,16,17,18};
     for(unsigned i=0;i<7;++i)if(!painter_tear_link::declareState(text,nativeNames[i],registers[i],fields))return {};
+    if(text.find("float4 painter_wound_color ;")!=std::string::npos &&
+       !painter_tear_link::declareState(text,"painter_wound_color",19,fields))return {};
     text="cbuffer PainterTissueState : register(b0){"+fields+"}\n"+text;
     const auto scan=text.find("bool pb_trace_baked (");
     const auto end=scan==std::string::npos?std::string::npos:text.find("bool pb_burn_find_shadow (",scan);
@@ -77,6 +82,20 @@ inline Recipe capture(Cache& cache,const char* name,const char* entry,const char
             const auto at=stage.find(hit);
             if(at==stage.npos)return {};
             stage.insert(at+hit.size()," N = pb_outfit_shaded_normal ( N , float3 ( I . tcdh . y , I . vel_curr . z , I . vel_prev . z ) , I . painter_L0 , I . painter_L1 , I . painter_L2 , I . position . xyz ) ;");
+        }
+        if(!volume && i==6 && text.find("float4 painter_wound_color:packoffset(c19);")!=std::string::npos){
+            const std::string marker="uint wallToken = painter_burn_wall_token ( P , N , label ) ;";
+            const std::string shade="dpx , dpy , inset ) ;precise float4 strictColor";
+            const auto markerAt=stage.find(marker), call=stage.find(shade);
+            if(markerAt==stage.npos||call==stage.npos)return {};
+            stage.erase(markerAt,marker.size());
+            const auto begin=stage.find("o . g = painter_vm_shade (");
+            if(begin==stage.npos)return {};
+            const auto next=stage.find(shade,begin);
+            if(next==stage.npos)return {};
+            stage.replace(next,shade.size(),
+                "dpx , dpy , inset , layerAge < 0. && fireFloor <= 0. && wallToken == 0u ) ;precise float4 strictColor");
+            stage.insert(begin,marker+" ");
         }
         if(volume && i==6){
             // Carry arithmetic precision through the material store at the native function boundary.

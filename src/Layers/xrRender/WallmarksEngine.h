@@ -16,6 +16,7 @@ struct BloodGpuWallmarkState;
 class PainterStaticBloodOwner;
 #endif
 
+#include "PainterWallmarkTopology.h"
 class CWallmarksEngine
 {
 public:
@@ -80,6 +81,7 @@ private:
 
 	xrXRC xrc;
 	CDB::Collector sml_collector;
+	PainterWallmarkTopology sml_topology;
 	xr_vector<u32> sml_adjacency;
 
 	xrCriticalSection lock;
@@ -90,10 +92,10 @@ private:
 	void BuildMatrix(Fmatrix& dest, float invsz, const Fvector& from);
 	void RecurseTri(u32 T, Fmatrix& mView, static_wallmark& W);
 	void AddWallmark_internal(CDB::TRI* pTri, const Fvector* pVerts, const Fvector& contact_point, ref_shader hTexture, float sz, float ttl = 0.f, bool random_rotation = true);
-	void AddWallmark_internal(CDB::TRI* pTri, const Fvector* pVerts, const Fvector& contact_point, ref_shader hTexture, float sz, float ttl, float rotation,const BloodThermalStamp& stamp={});
+	void AddWallmark_internal(CDB::TRI* pTri, const Fvector* pVerts, const Fvector& contact_point, ref_shader hTexture, float sz, float ttl, float rotation,const BloodThermalStamp& stamp={}, bool bloodGeometry=false);
 
 	static_wallmark* static_wm_allocate();
-	void static_wm_render(static_wallmark* W, FVF::LIT* & V);
+	void static_wm_render(static_wallmark* W, FVF::LIT* & V, u32 first, u32 count);
 	void static_wm_destroy(static_wallmark* W);
 
 	void skeleton_wm_render(intrusive_ptr<CSkeletonWallmark>, FVF::LIT* & V);

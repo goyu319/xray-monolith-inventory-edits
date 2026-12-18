@@ -227,7 +227,7 @@ inline painter_burn::OwnerKey visibleOwner(const PainterBurnActorBinding& b){
 enum class Clone{Done,Pending,Unsupported};
 inline Clone clone(const ref_shader& original,const ref_texture& state,const ref_texture& faces,const ref_texture& walls,const ref_texture& blood,const ref_texture& baked,ref_shader& out,bool& fittedInterior,painter_torn_draw::Binding& torn){
     if(!original)return Clone::Unsupported;
-    xrCriticalSectionTryGuard creation(DEV->PainterBloodCreationGuard());if(!creation.owns_lock())return Clone::Pending;
+    PainterCreationTryGuard creation(*DEV);if(!creation.owns_lock())return Clone::Pending;
     Shader dst;unsigned changed=0;bool hasInterior=false;
     for(unsigned n=0;n<SHADER_ELEMENTS_MAX;++n){auto oe=original->E[n];if(!oe)continue;
         ShaderElement e;e._copy(*oe);e.passes.clear();
@@ -396,7 +396,7 @@ int CKinematics::LL_TryBurnPublication(){
     using namespace PainterBurnGpu;
     if(!m_burn_binding || !m_burn_binding->hasRenderedBurn || m_burn_binding->masterStamp!=PainterBodyMasterStamp())return 1;
     auto& b=*m_burn_binding;
-    if(!DEV->PainterBloodCreationGuard().TryEnter())return 0;
+    if(!DEV->PainterTryEnterCreation())return 0;
     try{
         const int mode=PainterMaskOnlyMode();
         const auto epoch=service().deviceEpoch.load();
@@ -438,13 +438,13 @@ int CKinematics::LL_TryBurnPublication(){
                     if(queueMissingPair(pr))ready=false;
                 }
             }
-            if(!ready){DEV->PainterBloodCreationGuard().Leave();return 0;}
+            if(!ready){DEV->PainterLeaveCreation();return 0;}
             b.publicationProgramsReady=true;
         }
         return 2;
-    }catch(...){DEV->PainterBloodCreationGuard().Leave();throw;}
+    }catch(...){DEV->PainterLeaveCreation();throw;}
 }
-void CKinematics::LL_EndBurnPublication(){DEV->PainterBloodCreationGuard().Leave();}
+void CKinematics::LL_EndBurnPublication(){DEV->PainterLeaveCreation();}
 void CKinematics::LL_PainterBurnSplitOwner(u64 lineage,u64 spawn,u64 generation,u64 previousSpawn,u64 previousGeneration,
     std::shared_ptr<const painter_burn::SourceFaces> exterior){
     LL_PainterBurnOwner(lineage,spawn,generation,std::move(exterior));

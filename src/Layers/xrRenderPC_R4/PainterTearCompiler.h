@@ -91,6 +91,8 @@ inline Recipe capture(Cache& cache,const char* name,const char* entry,const char
     std::string fields;
     if(!declareState(source,"L_hotness",11,fields) || !declareState(source,"ssfx_blood_decals",13,fields) ||
        !declareState(source,"painter_blood_clock",14,fields) || !declareState(source,"painter_blood_target",15,fields))return {};
+    if(source.find("float4 painter_wound_color ;")!=std::string::npos &&
+       !declareState(source,"painter_wound_color",19,fields))return {};
     source="cbuffer PainterTissueState : register(b0){"+fields+"}\n"+source;
     const std::string args="float3 rest,float3 row0,float3 row1,float3 row2,float2 uv,float4 pos,float4 vel,float4 prev,float4 hpos";
     const std::string init="painter_vmi_v2p I;I.painter_rest=rest;I.painter_L0=row0;I.painter_L1=row1;I.painter_L2=row2;I.tcdh=uv;I.position=pos;I.vel_curr=vel;I.vel_prev=prev;I.painter_hpos=hpos;";

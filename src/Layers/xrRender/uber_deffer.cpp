@@ -4,6 +4,20 @@ void fix_texture_name(LPSTR fn);
 
 #include "dxRenderDeviceRender.h"
 
+// Material selection uses the descriptor table loaded at renderer startup.
+// Request the same texture resource as before, without waiting for its DDS pixels.
+static shared_str materialBumpName(ref_texture& texture)
+{
+#ifdef USE_DX11
+    if (!texture._get() || Core.ParamsData.test(ECoreParams::r4_dev))
+        return shared_str();
+    return DEV->m_textures_description.GetBumpName(texture->cName);
+#else
+    if (!texture._get()) return shared_str();
+    return texture.bump_get();
+#endif
+}
+
 void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOOL _aref, LPCSTR _detail_replace,
                  bool DO_NOT_FINISH, bool DO_NOT_WRITE)
 {
@@ -13,7 +27,8 @@ void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOO
 	fix_texture_name(fname);
 	ref_texture _t;
 	_t.create(fname);
-	bool bump = _t.bump_exist();
+	const shared_str bumpName = materialBumpName(_t);
+	const bool bump = bumpName.size() != 0;
 
 	// detect lmap
 	bool lmap = true;
@@ -66,7 +81,7 @@ void uber_deffer(CBlender_Compile& C, bool hq, LPCSTR _vspec, LPCSTR _pspec, BOO
 	}
 	else
 	{
-		xr_strcpy(fnameA, _t.bump_get().c_str());
+		xr_strcpy(fnameA, bumpName.c_str());
 		strconcat(sizeof(fnameB), fnameB, fnameA, "#");
 		xr_strcat(vs, "_bump");
 		if (hq && C.bUseSteepParallax)
@@ -255,7 +270,8 @@ void uber_shadow(CBlender_Compile& C, LPCSTR _vspec)
 	fix_texture_name(fname);
 	ref_texture _t;
 	_t.create(fname);
-	bool bump = _t.bump_exist();
+	const shared_str bumpName = materialBumpName(_t);
+	const bool bump = bumpName.size() != 0;
 
 	// detect lmap
 	bool lmap = true;
@@ -295,7 +311,7 @@ void uber_shadow(CBlender_Compile& C, LPCSTR _vspec)
 	}
 	else
 	{
-		xr_strcpy(fnameA, _t.bump_get().c_str());
+		xr_strcpy(fnameA, bumpName.c_str());
 		strconcat(sizeof(fnameB), fnameB, fnameA, "#");
 	}
 

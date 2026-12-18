@@ -1383,19 +1383,44 @@ struct OcularAccessoryData;
 namespace fastwound {struct LimbRegions;}
 std::shared_ptr<painter_detail::TissueField> renderFieldBytes(const std::vector<std::uint8_t>&raw){
  using TF=painter_detail::TissueField;
- const std::vector<std::uint8_t> bytes=raw.size()>=2&&raw[0]==31&&raw[1]==139?gfy_asset_codec::gunzip(raw):raw;
- Cursor c{bytes};c.magic("VXTFLD01");auto f=std::make_shared<TF>();
- for(auto&o:f->origin){o=c.take<float>();need(std::isfinite(o)&&std::abs(o)<100,"render_field_origin");}
- f->pitch=c.take<float>();need(f->pitch>=.0005f&&f->pitch<=.01f,"render_field_pitch");
- for(auto&n:f->size){n=c.take<std::uint32_t>();need(n&&n<65536,"render_field_size");}
- for(int a=0;a<3;++a){f->pages[a]=c.take<std::uint32_t>();need(f->pages[a]==(f->size[a]+7)/8,"render_field_pages");}
- f->mixed=c.take<std::uint32_t>();f->uniform=c.take<std::uint32_t>();f->empty=c.take<std::uint32_t>();
- const auto pageCount=c.take<std::uint64_t>(),dataCount=c.take<std::uint64_t>();
- const std::uint64_t bricks=std::uint64_t(f->pages[0])*f->pages[1]*f->pages[2];
- need(pageCount>=bricks+TF::headerWords&&pageCount%TF::pageWidth==0&&dataCount%TF::dataWidth==0&&pageCount*4+dataCount<=(96ull<<20),"render_field_storage");
- need(bytes.size()-c.at==pageCount*4+dataCount,"render_field_bytes");
- f->page.resize(std::size_t(pageCount));std::memcpy(f->page.data(),bytes.data()+c.at,std::size_t(pageCount)*4);c.at+=std::size_t(pageCount)*4;
- f->data.assign(bytes.begin()+std::ptrdiff_t(c.at),bytes.end());c.at=bytes.size();c.done();
+ auto f=std::make_shared<TF>();
+ // Serialized VXTFLD01 header precedes the page words and the tissue byte bank.
+ constexpr std::size_t headerSize=76;
+ std::size_t written=0,pageBytes=0,totalBytes=0;
+ std::uint64_t bricks=0;
+ auto copyBlock=[&](const std::uint8_t* block,std::size_t count,std::size_t available){
+  if(!written){
+   need(count>=headerSize,"truncated_asset");
+   const std::vector<std::uint8_t> header(block,block+headerSize);
+   Cursor c{header};c.magic("VXTFLD01");
+   for(auto&o:f->origin){o=c.take<float>();need(std::isfinite(o)&&std::abs(o)<100,"render_field_origin");}
+   f->pitch=c.take<float>();need(f->pitch>=.0005f&&f->pitch<=.01f,"render_field_pitch");
+   for(auto&n:f->size){n=c.take<std::uint32_t>();need(n&&n<65536,"render_field_size");}
+   for(int a=0;a<3;++a){f->pages[a]=c.take<std::uint32_t>();need(f->pages[a]==(f->size[a]+7)/8,"render_field_pages");}
+   f->mixed=c.take<std::uint32_t>();f->uniform=c.take<std::uint32_t>();f->empty=c.take<std::uint32_t>();
+   const auto pageCount=c.take<std::uint64_t>(),dataCount=c.take<std::uint64_t>();
+   c.done();
+   bricks=std::uint64_t(f->pages[0])*f->pages[1]*f->pages[2];
+   constexpr std::uint64_t limit=96ull<<20;
+   need(pageCount>=bricks+TF::headerWords&&pageCount%TF::pageWidth==0&&dataCount%TF::dataWidth==0&&
+        pageCount<=limit/4&&dataCount<=limit-pageCount*4,"render_field_storage");
+   need(available-headerSize==pageCount*4+dataCount,"render_field_bytes");
+   pageBytes=std::size_t(pageCount)*4;totalBytes=available;
+   f->page.resize(std::size_t(pageCount));f->data.reserve(std::size_t(dataCount));
+   written=headerSize;block+=headerSize;count-=headerSize;
+  }
+  need(count<=totalBytes-written,"render_field_bytes");
+  const std::size_t payload=written-headerSize;
+  const std::size_t pages=payload<pageBytes?(std::min)(count,pageBytes-payload):0;
+  if(pages)std::memcpy(reinterpret_cast<std::uint8_t*>(f->page.data())+payload,block,pages);
+  if(count>pages)f->data.insert(f->data.end(),block+pages,block+count);
+  written+=count;
+ };
+ if(raw.size()>=2&&raw[0]==31&&raw[1]==139){
+  gfy_asset_codec::decodeBlocks(raw,copyBlock);
+ }else copyBlock(raw.data(),raw.size(),raw.size());
+ need(written==totalBytes,"render_field_bytes");
+ const auto dataCount=f->data.size();
  auto fbits=[](float v){std::uint32_t u;std::memcpy(&u,&v,4);return u;};
  for(int a=0;a<3;++a)need(f->page[a]==fbits(f->origin[a])&&f->page[4+a]==f->size[a]&&f->page[8+a]==f->pages[a],"render_field_header");
  need(f->page[3]==fbits(1.f/f->pitch)&&f->page[7]==TF::brickShift&&f->page[11]==TF::dataWidth&&f->page[12]==TF::pageWidth&&f->page[13]==TF::headerWords,"render_field_header");
@@ -1455,6 +1480,7 @@ public:
  // the asset; decoded ocular provenance is shared by all owner snapshots.
  std::vector<std::uint8_t> accessory_surface_bytes;
  mutable std::mutex ocular_mutex;
+ mutable std::atomic<std::size_t> ocular_resident_bytes{0}; // decoded surface plus the completed collect memo
  mutable std::shared_ptr<const OcularAccessoryData> ocular_accessories;
  std::vector<JointMeasure> joints;
  CranialMeasure cranial_measure;
@@ -1557,6 +1583,7 @@ public:
   joints=prepareJointMeasures(base,input.joints,source.bones);
   cranial_measure=prepareCranialMeasure(base);
   sever_segments=prepareSeverSegments(base,input.joints,source.bones);
+  head_fracture::prepareRestBounds(cranial_measure,sever_segments);
   if(!sever_segments.empty())try{tile_material=buildTileMaterial(base);}catch(const std::bad_alloc&){tile_material.reset();}
   if(!sever_segments.empty())try{station_masks=std::make_shared<StationMasks>(base.pitch*base.pitch*base.pitch);}catch(const std::bad_alloc&){station_masks.reset();}
   if(!face_children.empty()){weld_base=core::buildWeldBase(source);fast=fastwound::buildAssetData(source,face_children,face_indices,original_children);
@@ -1638,9 +1665,7 @@ std::size_t asset_resident_bytes(const std::shared_ptr<const Asset>&asset)noexce
  auto source=[](const Source&s){return s.v.capacity()*sizeof(core::SourceVertex)+s.f.capacity()*sizeof(s.f[0]);};
  auto tree=[](const core::BodyBVH&t){std::size_t b=t.order.capacity()*4+t.nodes.capacity()*sizeof(core::BodyBVH::Node);
   if(t.rayGrid)b+=(t.rayGrid->first.capacity()+t.rayGrid->items.capacity())*4+(t.rayGrid->leafOf.capacity()+t.rayGrid->parent.capacity())*sizeof(int);
-  {std::lock_guard<std::mutex>lock(*t.seedMutex);
-   if(t.seedField)b+=t.seedField->first.capacity()*4+t.seedField->entries.capacity()*sizeof(t.seedField->entries[0])+t.seedField->valid.capacity();
-   if(t.closureIndex)b+=t.closureIndex->rims.size()*(sizeof(std::array<core::Quant,3>)+64)+t.closureIndex->rims.bucket_count()*8;}
+  b+=t.seedBytes.load(std::memory_order_relaxed)+t.closureBytes.load(std::memory_order_relaxed);
   return b;};
  bytes+=source(a.source)+source(a.envelope)+source(a.occlusion)+tree(a.source_tree)+tree(a.envelope_tree);
  if(a.tissue_field)bytes+=sizeof(painter_detail::TissueField)+a.tissue_field->page.capacity()*4+a.tissue_field->data.capacity();
@@ -1699,15 +1724,16 @@ core::JoinResult joinFullBody(const Asset&asset,const Grid&grid,const std::vecto
 #include "FastWound_impl.h"
 #include "ChannelWorkerIncludes.h"
 std::shared_ptr<const Asset>prepare_asset(const AssetInput&input)noexcept{AllocationScope scope;try{return std::make_shared<const Asset>(input);}catch(const std::bad_alloc&){memoryCounters.preparation_oom.fetch_add(1,std::memory_order_relaxed);fail(allocationFailureText());return {};}catch(const std::exception&e){fail(e.what());return {};}catch(...){fail("unknown_asset_failure");return {};}}
-struct AssetPreparation::Impl {mutable std::mutex mutex;std::shared_ptr<const Asset> asset;std::string error;bool ready=false;std::atomic<bool> promoted{false};};
+struct AssetPreparation::Impl {mutable std::mutex mutex;std::shared_ptr<const Asset> asset;std::string error;std::atomic<bool> ready{false},promoted{false};};
 AssetPreparation::AssetPreparation(std::shared_ptr<Impl>state):impl_(std::move(state)){}
+bool AssetPreparation::ready()const noexcept{return impl_->ready.load(std::memory_order_acquire);}
 void AssetPreparation::promote()const noexcept{impl_->promoted.store(true,std::memory_order_relaxed);}
 bool AssetPreparation::poll(std::shared_ptr<const Asset>&asset,std::string&error)const {
  std::lock_guard<std::mutex>lock(impl_->mutex);if(!impl_->ready)return false;asset=impl_->asset;error=impl_->error;return true;
 }
 std::shared_ptr<AssetPreparation>prepare_asset_async(const AssetInput& input,AssetLoader loader,bool priority)noexcept{AllocationScope scope;try{
- // One bounded preparation worker. All file/rig snapshots are already owned
- // CPU bytes; decompression and BVH construction never touch live NPCs or FS.
+ // One bounded preparation worker. Jobs own their input metadata. Optional files,
+ // decompression and BVH construction are handled without touching a live NPC.
  struct Service {
   struct Job {AssetInput input;AssetLoader loader;std::shared_ptr<AssetPreparation::Impl> output;};
   std::mutex mutex;std::condition_variable wake;std::deque<Job> jobs;bool stop=false;std::thread worker;
@@ -1719,7 +1745,7 @@ std::shared_ptr<AssetPreparation>prepare_asset_async(const AssetInput& input,Ass
    std::shared_ptr<const Asset>asset;std::string error;
    try{if(job.loader)job.loader(job.input);asset=prepare_asset(job.input);if(!asset)error=last_failure();}
    catch(const std::bad_alloc&){error=allocationFailureText();}catch(const std::exception&e){error=e.what();}catch(...){error="unknown_asset_file_failure";}
-   {std::lock_guard<std::mutex>lock(job.output->mutex);job.output->asset=std::move(asset);job.output->error=std::move(error);job.output->ready=true;}
+   {std::lock_guard<std::mutex>lock(job.output->mutex);job.output->asset=std::move(asset);job.output->error=std::move(error);job.output->ready.store(true,std::memory_order_release);}
   }}){}
   void quit()noexcept{{std::lock_guard<std::mutex>lock(mutex);stop=true;jobs.clear();}wake.notify_all();if(worker.joinable())worker.join();} // quitfix: queued preparations are dropped, the build in flight ends
   ~Service(){quit();}
@@ -1731,6 +1757,11 @@ std::shared_ptr<AssetPreparation>prepare_asset_async(const AssetInput& input,Ass
  {std::lock_guard<std::mutex>lock(service.mutex);if(service.jobs.size()>=(priority?4u:2u)){fail("asset_preparation_queue_full");return {};}service.jobs.push_back({input,std::move(loader),state});}
  service.wake.notify_one();return handle;
 }catch(const std::bad_alloc&){fail(outOfMemoryText);return {};}catch(const std::exception&e){fail(e.what());return {};}catch(...){fail("unknown_asset_preparation_failure");return {};}}
+std::shared_ptr<AssetPreparation>prepare_checked_asset_async(const AssetInput& input,CheckedAssetLoader loader,bool priority)noexcept{
+ try{return prepare_asset_async(input,[loader=std::move(loader)](AssetInput& value){
+     if(const char* error=loader(value))throw std::runtime_error(error);
+ },priority);}catch(const std::bad_alloc&){fail(outOfMemoryText);return {};}
+}
 std::shared_ptr<AssetPreparation>prepare_asset_files_async(const AssetInput& metadata,const AssetFiles& files,AssetHashFunction hash,bool priority)noexcept{AllocationScope scope;try{
  need(hash!=nullptr,"asset_hash_function_missing");
  return prepare_asset_async(metadata,[files,hash](AssetInput&input){
@@ -3238,10 +3269,6 @@ void runBurnPrime(Work& task) {
        if(event.melee)kind=event.gore.head_blowout_frequency_mult>0?head_fracture::Event(std::min<unsigned>(event.melee_head,2u)):head_fracture::none; // melee (value 3): a sledge's killing blow - Lua's draw
        if(const char*force=std::getenv("GFY_HEAD_EVENT"))kind=head_fracture::Event(std::clamp(std::atoi(force),0,2)); // tests
        if(kind!=head_fracture::none){
-        std::vector<const ResolvedTunnel*> tearCuts;
-        {std::vector<const ResolvedCutHistory*> chain;for(auto p=historyBase.get();p;p=p->parent.get())chain.push_back(p);
-         for(auto it=chain.rbegin();it!=chain.rend();++it)for(const auto&rr:(*it)->appended)tearCuts.push_back(&rr);}
-        for(const auto&rr:historyCuts)tearCuts.push_back(&rr);
         // melee (value 3): a sledge's burst is sized by its blow (Lua's head_strength 0.2-1, MeleeImpact.h): its class (1 rifle-sized,
         // 2 heavy) and the true-size term of HeadBurst.h strength() set so that strength() returns it (within the class's +-0.1; above
         // 0.92 the burst and cavitation terms add up to 0.08 more)
@@ -3250,10 +3277,10 @@ void runBurnPrime(Work& task) {
         const head_burst::Round headRound=eventIn.melee?head_burst::Round{eventIn.round_class,meleeTypical+.004*std::clamp(meleeS-meleeBase,-.1,.1),eventIn.penetration_m,
             meleeS>.92?.5+std::min(.5,(meleeS-.92)*6.25):.5,meleeS>.92?.8+std::min(.8,(meleeS-.92)*10.):.8,headSize}
          :head_burst::Round{eventIn.round_class,eventIn.radius,eventIn.penetration_m,eventIn.burst,eventIn.cavitation,headSize}; // headfix: the round sizes the burst
-        auto hf=head_fracture::fracture(candidate,i.asset->sever_segments,*attemptSever,i.asset->cranial_measure,tearCuts,i.asset->tissue_field.get(),
+        auto hf=head_fracture::fracture(candidate,i.asset->sever_segments,*attemptSever,i.asset->cranial_measure,{},i.asset->tissue_field.get(),
          march.entry,unit(mapping.direction),headSeed,event.hit_bone,kind,i.asset->closure_field.get(),&headRound,
-         event.melee!=0||dmode==2,!event.melee&&!event.blast&&!eventIn.blast&&!eventIn.explosion_world&&!eventIn.explosion_cookie); // headsize: a bullet in Normal: a section of the head, the body event's size; Extreme and a crushing blow: the large head events, as before
-        tearCuts.clear();GFY_HEAD_FRACTURE_REPORT(hf,kind);
+         event.melee!=0||dmode==2,!event.melee&&!event.blast&&!eventIn.blast&&!eventIn.explosion_world&&!eventIn.explosion_cookie,historyBase.get(),&historyCuts); // headsize: a bullet in Normal: a section of the head, the body event's size; Extreme and a crushing blow: the large head events, as before
+        GFY_HEAD_FRACTURE_REPORT(hf,kind);
         if(!hf.records.empty()){
          for(auto&rr:hf.records){if(historyRoom())remember(std::move(rr),event.sequence,mapping,ResolvedTunnel::Role::tear);else historyLimits|=resolved_cut_capacity;}
          if(hf.edgeCells)historyLimits|=resolved_cut_edge_repairs;

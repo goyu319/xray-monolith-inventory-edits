@@ -741,7 +741,7 @@ void RuntimeShaderReuse::seed(const RuntimeGeometryPacket* active, const xr_vect
                 RuntimeShaderCache::Insert(skin->dbg_shader, skin->dbg_texture, skin->hud, skin->skinning, skin->shader);
 }
 bool CSkeletonX_ST::AdoptRuntime(RuntimeStagedChild& staged, CKinematics* owner, const dxRender_Visual& material,
-    RuntimeShaderReuse& reuse)
+    RuntimeShaderReuse& reuse, ref_geom& packet_geometry)
 {
     if (!owner || !staged.built || !staged.vb || !staged.ib || !staged.source)
     {
@@ -761,7 +761,11 @@ bool CSkeletonX_ST::AdoptRuntime(RuntimeStagedChild& staged, CKinematics* owner,
     p_rm_Vertices = staged.vb; staged.vb = nullptr; // the child's own reference to the packet VB
     // stats_manager counts the packet buffers once at install (it decrements on
     // the last reference), not per child.
-    rm_geom.create(dwDecl_4W, p_rm_Vertices, p_rm_Indices); // one SGeometry per packet (CreateGeom dedupes)
+    // All staged children use this declaration. A packet normally has a
+    // single VB/IB pair. Retain the existing resource lookup for any exception.
+    if (!packet_geometry || packet_geometry->vb != p_rm_Vertices || packet_geometry->ib != p_rm_Indices)
+        packet_geometry.create(dwDecl_4W, p_rm_Vertices, p_rm_Indices);
+    rm_geom = packet_geometry;
     m_ProjectionSource = std::move(staged.projection); m_ProjectionIndexBase = 0; m_ProjectionIndexCount = iCount;
     dbg_name = "runtime_visual_damage"; dbg_id = staged.child_index + 1; flags = material.flags; hud = material.hud; skinning = 4;
     dbg_shader_def = staged.shader.size() ? shared_str(staged.shader.c_str()) : material.dbg_shader_def;

@@ -6,6 +6,9 @@
 #include "ParticleVisualRegistry.h"
 #include "SkeletonRuntimeGeometry.h"
 #include "PainterBloodOwner.h"
+#include "SkeletonRuntimeGeometry.h"
+#include "PainterBloodOwner.h"
+#include "PainterDebrisSource.h"
 
 // The spawn prefetch thread creates and releases models while the main thread does the same. These two
 // flags describe the call in progress, so each thread needs its own; and the pool, the registry and the
@@ -348,12 +351,17 @@ dxRender_Visual* CModelPool::Instance_Load(const char* N, BOOL allow_register, b
 	if (bLogging)		Msg		("- Uncached model loading: %s",fn);
 #endif // DEBUG
 
-	IReader* data = [&] { PERF_SCOPE("model_file_open", N); return FS.r_open(fn); }();
+	// Use the resolved path so a level-specific model still overrides game_meshes.
+    const auto bytes = PainterDebrisSource::find(N, fn);
+    PainterDebrisSource::Bytes scratch;
+    if (bytes) scratch.assign(bytes->begin(), bytes->end());
+    IReader cached(scratch.data(), static_cast<int>(scratch.size()));
+    IReader* data = bytes ? &cached : [&] { PERF_SCOPE("model_file_open", N); return FS.r_open(fn); }();
 	ogf_header H;
 	data->r_chunk_safe(OGF_HEADER, &H, sizeof(H));
 	V = Instance_Create(H.type);
 	V->Load(N, data, 0);
-	FS.r_close(data);
+	if (!bytes) FS.r_close(data);
 	g_pGamePersistent->RegisterModel(V);
 
 	// Registration
@@ -419,6 +427,7 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 
 void CModelPool::Destroy()
 {
+    PainterDebrisSource::clear();
     // Resident donors are registered instances too. Restore borrowers first,
     // before pointer-ordered registry teardown can destroy their donors.
     for (;;)
@@ -781,6 +790,16 @@ void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
 
 void CModelPool::Prefetch()
 {
+    PainterDebrisSource::warm();
+    if (std::atomic_load(&PainterDebrisSource::published())) {
+        // All supplied physics fragment meshes use the same three small DDSs.
+        // The model loader still selects the materials authored in the winning OGF.
+        for (const char* name : {"wm\\painter_stump_limb", "wm\\painter_stump_limb_bump", "wm\\painter_stump_limb_bump#"}) {
+            string_path full;
+            if (FS.exist(full, "$game_textures$", name, ".dds"))
+                Device.m_pRender->ResourcesPrefetchCreateTexture(name);
+        }
+    }
 	Logging(FALSE);
 	// prefetch visuals
 	string256 section;

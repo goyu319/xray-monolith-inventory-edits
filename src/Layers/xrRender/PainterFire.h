@@ -77,5 +77,8 @@ extern float ps_painter_fire_brightness;
 extern float ps_painter_fire_spread_speed, ps_painter_fire_spread_seconds, ps_painter_fire_spread_radius;
 extern int ps_painter_fire_spread_on;
 extern float ps_painter_fire_burn_time, ps_painter_fire_pool_time, ps_painter_fire_burnt_minutes;
+extern int ps_painter_fire_min_steps;
+extern int ps_painter_fire_screen_fill_cap;
+extern int ps_painter_fire_screen_fill_floor;
 extern int ps_painter_fire_quality, ps_painter_fire_embers, ps_painter_fire_haze, ps_painter_fire_burnt, ps_painter_fire_fog, ps_painter_fire_smoke, ps_painter_stall_log;
 extern int ps_painter_fire_fence_foot; // fencefoot + wallfire: 1 = a burning wall's fire stands on the ground at its foot; no fire front on a fence top or a rail; nothing hung on a wall

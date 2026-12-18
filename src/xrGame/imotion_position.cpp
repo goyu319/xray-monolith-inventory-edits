@@ -10,9 +10,13 @@
 
 ///////////////////////////////////////////////////////////////////////////////////////
 #include "physicsshellholder.h"
+#include "level.h"
+#include "Hit.h"
 
 #include "game_object_space.h"
 #include "animation_utils.h"
+#include "DeathStumbleEntryPose.h"
+#include "../Include/xrRender/PainterDeathStumbleAnimation.h"
 #ifdef	DEBUG
 #include "phdebug.h"
 #endif
@@ -39,6 +43,13 @@ imotion_position::imotion_position():
 	shell_motion_has_history(false)
 {
 };
+
+imotion_position::~imotion_position() = default;
+
+void imotion_position::set_death_stumble_entry(std::unique_ptr<DeathStumbleEntryPose> entry)
+{
+	m_stumble_entry = std::move(entry);
+}
 
 static void interactive_motion_diag(LPCSTR message, const CBlend& b, CPhysicsShell* s, float time_left)
 {
@@ -116,6 +127,8 @@ void disable_bone_calculation(IKinematics& K, bool v)
 	}
 }
 
+#include "PainterDeathStumbleMotion.inl"
+
 void imotion_position::state_start()
 {
 	VERIFY(shell);
@@ -141,6 +154,22 @@ void imotion_position::state_start()
 		}
 	} get_blend(anim_callback);
 
+	if (m_stumble_plan.route == death_stumble::Route::hybrid)
+	{
+		struct ScaleStumble : IterateBlendsCallback
+		{
+			const void* owner;
+			PlayCallback callback;
+			float rate;
+			ScaleStumble(const void* owner, PlayCallback callback, float rate) : owner(owner), callback(callback), rate(rate) {}
+			void operator()(CBlend& part) override
+			{
+				if (part.Callback == callback && part.CallbackParam == owner)
+					part.speed *= rate;
+			}
+		} scale(this, anim_callback, m_stumble_playback_rate);
+		KA->LL_IterateBlends(scale);
+	}
 	KA->LL_IterateBlends(get_blend);
 	if (!get_blend.blend)
 	{
@@ -174,6 +203,8 @@ void imotion_position::state_start()
 	const CBlend& B = *get_blend.blend;
 
 	blend = get_blend.blend;
+	if (m_stumble_entry)
+		m_stumble_entry_start = B.timeCurrent;
 #ifdef DEBUG
 	VERIFY2(B.stop_at_end,
 	        make_string( "can not use cyclic anim in death animth motion: %s",
@@ -207,7 +238,21 @@ void imotion_position::state_start()
 	shell->mXFORM.set(obj->XFORM());
 	disable_update(true);
 	disable_bone_calculation(*K, true);
+	if (m_stumble_plan.route == death_stumble::Route::hybrid)
+	{
+		m_stumble_counted = true;
+		++active_stumble_count;
+		m_stumble_feet[0] = K->LL_BoneID("bip01_l_foot");
+		m_stumble_feet[1] = K->LL_BoneID("bip01_r_foot");
+		m_stumble_toes[0] = K->LL_BoneID("bip01_l_toe0");
+		m_stumble_toes[1] = K->LL_BoneID("bip01_r_toe0");
+	}
 	//K->CalculateBones_Invalidate();
+	if (m_stumble_entry)
+	{
+		force_calculate_bones(*KA);
+		shell->ToAnimBonesPositions(mh_unspecified);
+	}
 	collide_not_move(*KA);
 	if (flags.test(fl_switch_dm_toragdoll))
 	{
@@ -313,6 +358,8 @@ void imotion_position::state_end()
 	VERIFY(KA);
 	update_callback.motion = 0;
 	KA->SetUpdateTracksCalback(0);
+	finish_death_stumble(*KA);
+	m_stumble_entry.reset();
 
 #if 0
 
@@ -380,6 +427,18 @@ void imotion_position::force_calculate_bones(IKinematicsAnimated& KA)
 	disable_bone_calculation(*K, false);
 
 	K->Bone_Calculate(&K->LL_GetData(0), &Fidentity);
+	if (m_stumble_overlay.valid() && blend)
+	{
+		const float time = blend->timeCurrent;
+		const auto ease = [](float value)
+		{
+			const float x = clampr(value, 0.f, 1.f);
+			return x * x * (3.f - 2.f * x);
+		};
+		const float weight = m_stumble_overlay_weight * ease(time / .12f) * ease((.50f - time) / .10f);
+		if (weight > .001f)
+			death_stumble::mix_upper_body(KA, m_stumble_overlay, time, weight);
+	}
 
 	if (saved_visual_callback)
 	{
@@ -388,6 +447,10 @@ void imotion_position::force_calculate_bones(IKinematicsAnimated& KA)
 		saved_visual_callback(K);
 		K->LL_SetBoneRoot(sv_root);
 	}
+	// Every speculative update and rewind uses the blend's own clock.
+	// Collision and the velocity handoff consume these same transforms.
+	if (m_stumble_entry && blend && blend->speed > .01f)
+		m_stumble_entry->apply(*K, (blend->timeCurrent - m_stumble_entry_start) / blend->speed);
 	disable_bone_calculation(*K, true);
 }
 
@@ -540,6 +603,13 @@ void imotion_position::collide_not_move(IKinematicsAnimated& KA)
 float imotion_position::move(float dt, IKinematicsAnimated& KA)
 {
 	VERIFY(shell);
+	if (m_stumble_counted && (!_valid(dt) || dt > .12f))
+	{
+		prepare_stumble_release(KA);
+		m_stumble_normal_exit = true;
+		flags.set(fl_switch_dm_toragdoll, TRUE);
+		return 0.f;
+	}
 	//float ret = 0;
 	float advance_time = 0.f;
 	float collide_dt = dt;
@@ -563,10 +633,33 @@ float imotion_position::move(float dt, IKinematicsAnimated& KA)
 		{
 			save_blends(saved_blends, KA);
 			ad = motion_collide(collide_dt, KA);
+			if (m_stumble_counted && !flags.test(fl_switch_dm_toragdoll))
+			{
+				m_stumble_age += ad;
+				const bool clean = depth <= depth_resolve;
+				const bool unsupported = clean && stumble_lost_support(m_stumble_age);
+				const auto release = death_stumble::release_for(m_stumble_plan,
+					{static_cast<unsigned>(_max(m_stumble_age * 1000.f, 0.f)),
+						clean, false, unsupported, false});
+				if (release != death_stumble::Release::keep_playing)
+				{
+					flags.set(fl_switch_dm_toragdoll, TRUE);
+					if (clean && !unsupported)
+					{
+						// This very pose was tested by CollideAll. Keep it
+						// instead of rewinding to the previous frame.
+						shell_motion_has_history = true;
+						m_stumble_normal_exit = true;
+						return advance_time + ad + advance_animation(end_delta, KA);
+					}
+				}
+			}
 		}
 		advance_time += ad;
 		if (!!flags.test(fl_switch_dm_toragdoll))
 		{
+			if (m_stumble_counted)
+				m_stumble_normal_exit = true;
 			restore_blends(saved_blends);
 			time_to_end -= ad;
 			force_calculate_bones(KA);

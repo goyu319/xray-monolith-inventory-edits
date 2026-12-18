@@ -165,6 +165,8 @@ bool start_split(Owner& entry,std::shared_ptr<const gfy_live::SeparationOutput> 
     // splitfix: every refusal names itself (the caller's split_refused summary line follows it)
     const u64 refusedRevision=cpu.stamp.revision;
     auto refuse=[&](const char* why){Msg("[painter_piece_continuation] id=%u phase=split_refused reason=%s revision=%llu",entry.object->ID(),why,refusedRevision);return false;};
+    const auto& shared_stump=cpu.native_stump;
+    if(shared_stump && cpu.native_stump_slots!=entry.original_children)return refuse("stump_slot_count");
     if(cpu.pieces.size()<2||cpu.pieces.size()>13)return refuse("piece_count");
     if(painter_damaged_fragment::named.size()+cpu.pieces.size()-1>256)return refuse("piece_names_full");
     painter_commit_parts::part("ss_fitted"); // piececommit
@@ -183,7 +185,7 @@ bool start_split(Owner& entry,std::shared_ptr<const gfy_live::SeparationOutput> 
     for(const auto& piece:cpu.pieces){
         if(!piece.component||!piece.cells||!piece.seed||!components.insert(piece.component).second)return refuse("piece_identity");
         if(piece.component==cpu.source_component){
-            found=true;req->stump=piece.mesh;req->stump_seed=piece.seed;
+            found=true;if(!shared_stump)req->stump=piece.mesh;req->stump_seed=piece.seed;
             req->stump_root_bone=piece.root_bone;req->stump_pose_anchors=piece.pose_anchors;
             painter_damaged_fragment::producer::flesh_gear(piece,req->stump_flesh_gear); // gearbody
             if(!painter_damaged_fragment::producer::fitted(piece,req->stump_physics,
@@ -214,8 +216,8 @@ bool start_split(Owner& entry,std::shared_ptr<const gfy_live::SeparationOutput> 
     std::vector<std::vector<part_child_ownership::Decision>> decisions{req->stump_children};
     for(auto& piece:req->pieces){raw.push_back(std::move(piece.mesh));decisions.push_back(piece.children);}
     if(painter_damaged_fragment::has_uncertified_original_accessory(decisions))return refuse("unsupported_accessory_bone_palette");
-    if(const char* issue=part_child_ownership::validate_part_packets(raw,req->original_roles,decisions))return refuse(issue);
-    auto packets=part_child_ownership::build_part_packets(std::move(raw),req->original_roles,decisions); // piececommit: taken over
+    if(const char* issue=part_child_ownership::validate_part_packets(raw,req->original_roles,decisions,shared_stump.get()))return refuse(issue);
+    auto packets=part_child_ownership::build_part_packets_from(std::move(raw),req->original_roles,decisions,shared_stump.get()); // piececommit: taken over
     if(packets.size()!=raw.size())return refuse("packet_count");
     req->stump=std::move(packets[0]);
     for(std::size_t i=0;i<req->pieces.size();++i)req->pieces[i].mesh=std::move(packets[i+1]);
@@ -233,14 +235,17 @@ bool start_split(Owner& entry,std::shared_ptr<const gfy_live::SeparationOutput> 
         }
     }
     painter_commit_parts::part("ss_cover");
-    u64 missing=0;
-    if(!painter_damaged_fragment::pose_covered(req->stump,req->stump_physics,
-        req->stump_pose_anchors,u16(entry.rig.size()),missing))return refuse("stump_pose_ownership");
-    for(const auto& piece:req->pieces){
+    if(shared_stump){
+        if(!cpu.native_stump_weights_valid ||
+            !painter_damaged_fragment::link_covered_bones(cpu.native_stump_bones,req->stump_physics,
+                req->stump_pose_anchors,u16(entry.rig.size()),req->stump_pose_link_mask))return refuse("stump_pose_ownership");
+    }else if(!painter_damaged_fragment::pose_covered(req->stump,req->stump_physics,
+        req->stump_pose_anchors,u16(entry.rig.size()),req->stump_pose_link_mask))return refuse("stump_pose_ownership");
+    for(auto& piece:req->pieces){
         if(!painter_damaged_fragment::valid_piece(piece,u16(entry.rig.size()))){
             const char* why=painter_damaged_fragment::piece_problem(piece,u16(entry.rig.size()));return refuse(why?why:"piece_invalid");}
         if(!painter_damaged_fragment::pose_covered(piece.mesh,piece.fitted,
-            piece.pose_anchors,u16(entry.rig.size()),missing))return refuse("fragment_pose_ownership");}
+            piece.pose_anchors,u16(entry.rig.size()),piece.pose_link_mask))return refuse("fragment_pose_ownership");}
     painter_commit_parts::part("ss_batch");
     SplitBatch batch;batch.request=req;batch.result=std::move(result);
     batch.started_at=Device.dwTimeGlobal;
@@ -258,11 +263,11 @@ bool start_split(Owner& entry,std::shared_ptr<const gfy_live::SeparationOutput> 
         painter_damaged_fragment::named.emplace(stage->name,stage);
         batch.stages.push_back(stage);
     }
-    restamp(req->stump,entry.identity.spawn_cookie,entry.geometry,req->publication_revision);
+    if(!shared_stump)restamp(req->stump,entry.identity.spawn_cookie,entry.geometry,req->publication_revision);
     // The packets move into render tickets, prepared off-thread before the commit like a body's first cut: the
     // synchronous adapter refuses wound-walled packets (analytic channels), so every re-split was canceled.
     batch.stump_render=std::make_shared<painter_damaged_fragment::RenderTicket>();
-    batch.stump_render->mesh=std::make_shared<const gfy_packed::Mesh>(std::move(req->stump));
+    batch.stump_render->mesh=shared_stump?shared_stump:std::make_shared<const gfy_packed::Mesh>(std::move(req->stump));
     for(auto& stage:batch.stages)stage->render.mesh=std::make_shared<const gfy_packed::Mesh>(std::move(req->pieces[stage->index].mesh));
     auto inserted=splits.emplace(entry.object->ID(),std::move(batch));
     if(!inserted.second)return refuse("split_pending");
@@ -372,9 +377,8 @@ bool poll_split(Owner& entry){
     bool okay=painter_damaged_fragment::resample_shell(*fitted,*entry.shell,model,object.XFORM());
     const char* why=okay?"":"stump_pose_resample";
     painter_commit_parts::part("ps_stump_cover");
-    u64 missing=0;
-    if(okay)okay=painter_damaged_fragment::pose_covered(*batch.stump_render->mesh,req.stump_physics,req.stump_pose_anchors,u16(entry.rig.size()),missing)&&
-        P_bind_FittedPoseLinks(fitted,painter_damaged_fragment::pose_links(missing,req.stump_pose_anchors,model),false);
+    if(okay)okay=req.stump_pose_anchors.size()==entry.rig.size()&&
+        P_bind_FittedPoseLinks(fitted,painter_damaged_fragment::pose_links(req.stump_pose_link_mask,req.stump_pose_anchors,model),false);
     if(!okay&&!*why)why="stump_pose_links";
     for(const auto& stage:batch.stages){
         if(!okay)break;
@@ -383,10 +387,10 @@ bool poll_split(Owner& entry){
         auto* shell=stage->client->PPhysicsShell();
         const auto& part=req.pieces[stage->index];
         if(!child||child->LL_RenderGeometryGeneration()!=0||!shell||
-           !painter_damaged_fragment::pose_covered(*stage->render.mesh,part.fitted,part.pose_anchors,u16(entry.rig.size()),missing)){okay=false;why="piece_pose_cover";break;}
+           part.pose_anchors.size()!=entry.rig.size()){okay=false;why="piece_pose_cover";break;}
         child->LL_SetBonesVisible(u64(-1));
-        if(!P_bind_FittedPoseLinks(shell,painter_damaged_fragment::pose_links(missing,part.pose_anchors,model),true)){okay=false;why="piece_pose_links";break;}
-        u64 mask=missing;
+        if(!P_bind_FittedPoseLinks(shell,painter_damaged_fragment::pose_links(part.pose_link_mask,part.pose_anchors,model),true)){okay=false;why="piece_pose_links";break;}
+        u64 mask=part.pose_link_mask;
         for(const auto& element:part.fitted)mask|=1ull<<element.bone;
         {xrCriticalSectionGuard guard(&child->UCalc_Mutex);
             child->CalculateBones_Invalidate();child->CalculateBones(TRUE);
@@ -848,7 +852,7 @@ void poll(CPhysicsShellHolder& object){
        s32(Device.dwTimeGlobal-entry->retry_at)>=0&&separation_allowed(object)){
         auto snapshot=entry->session->capture_damage();
         if(snapshot&&snapshot->stamp().expected_generation==entry->geometry&&snapshot->stamp().revision>=entry->sever_revision){
-            auto input=entry->input;input.minimum_piece_m3=1.5e-6;
+            auto input=entry->input;input.minimum_piece_m3=1.5e-6;input.native_stump_slots=entry->original_children;
             if(physical_parents(k,entry->shell,input.physical_parents)){
                 entry->job=gfy_live::prepare_separation_async(snapshot,std::move(input));
                 if(entry->job){entry->checked_revision=snapshot->stamp().revision;

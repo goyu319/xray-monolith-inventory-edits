@@ -29,11 +29,14 @@ public:
         }
         if(bytes>Limit-wanted||entries.size()>=32)return {};
         struct Reader {IReader* raw=nullptr;~Reader(){if(raw)FS.r_close(raw);}} in;
+        std::vector<unsigned char> original;
+        if(!FS.read_cached_decal(s->source.p->path.c_str(),original)){
         in.raw=FS.r_open(s->source.p->path.c_str());
         if(!in.raw||in.raw->length()!=s->source.p->byteCount)return {};
         const auto* begin=static_cast<const unsigned char*>(in.raw->pointer());
-        std::vector<unsigned char> original(begin,begin+in.raw->length());
+        original.assign(begin,begin+in.raw->length());
         FS.r_close(in.raw);in.raw=nullptr;
+        }
         if(!decoder||!decoder->matches(s->device.p))decoder.reset(new PainterBloodTextureWorker::Decoder(s->device.p,PainterBloodTextureWorker::Channel::World));
         auto image=std::make_shared<Image>(decoder->decode(*s,original));
         if(image->pixels.size()!=w*h)return {};

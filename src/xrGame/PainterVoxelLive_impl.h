@@ -154,13 +154,28 @@ inline void quit_workers()noexcept{
     if(auto* disposer=disposerSlot())disposer->quit();
 }
 static const bool quit_workers_hooked=(PainterQuitWatch::atQuit(&quit_workers),true);
+struct ModelReadPlan {
+    gfy_live::AssetFiles files; // Relative VFS names. The worker opens the winning provider.
+    gfy_live::AssetFile accessories;
+    gfy_live::SeparationInput separation;
+    bool has_separation=false;
+    std::string separation_reason="separation_metadata_unavailable";
+    unsigned file_count=10;
+};
+struct PreparedSeparation {
+    bool ready=false;
+    std::string reason;
+    gfy_live::SeparationInput input;
+};
 struct PreparedQuality {
     gfy_live::AssetInput input;
     std::shared_ptr<const gfy_live::Asset> asset;
     std::shared_ptr<gfy_live::AssetPreparation> preparing;
     gfy_live::Hash prepared_rig{};
-    bool fullbody=false, files_on_disk=false;
-    gfy_live::AssetFiles files;
+    bool fullbody=false;
+    std::shared_ptr<ModelReadPlan> read_plan;
+    std::shared_ptr<PreparedSeparation> read_result;
+    std::shared_ptr<const gfy_live::AssetInput> warmed_legacy;
     std::string preparation_error;
     xr_vector<shared_str> tissue_textures;
     u64 access=0;
@@ -358,10 +373,10 @@ bool digest(LPCSTR text,gfy_live::Hash& output){
     output=hex(text);return true;
 }
 void separation_descriptor(CInifile& catalog,const std::string& section,
-    PreparedQuality& staged){
+    ModelReadPlan& plan){
     using namespace gfy_live;
-    auto fail=[&](const char* why){staged.separation_ready=false;
-        staged.separation_reason=why;};
+    auto fail=[&](const char* why){plan.has_separation=false;
+        plan.separation_reason=why;};
     auto file=[&](LPCSTR key,AssetFile& target,size_t limit,bool optional){
         const std::string checksum=std::string(key)+"_sha256";
         const bool path=catalog.line_exist(section.c_str(),key);
@@ -369,13 +384,9 @@ void separation_descriptor(CInifile& catalog,const std::string& section,
         if(optional&&!path&&!sha)return true;
         if(!path||!sha)return false;
         if(!digest(catalog.r_string(section.c_str(),checksum.c_str()),target.expected))return false;
-        string_path resolved;
-        if(!FS.exist(resolved,"$game_meshes$",catalog.r_string(section.c_str(),key)))return false;
-        const DWORD attributes=GetFileAttributesA(resolved);
-        if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_DIRECTORY))return false;
-        target.path=resolved;target.max_bytes=limit;return true;
+        target.path=catalog.r_string(section.c_str(),key);target.max_bytes=limit;return true;
     };
-    auto& input=staged.separation_input;input.hash=hash;
+    auto& input=plan.separation;input.hash=hash;
     if(!file("surface_bindings",input.surface_bindings,32u*1024u*1024u,false)||
        !file("coat_roots",input.coat_roots,4u*1024u*1024u,true)||
        !file("physics_elements",input.physics_elements,128u*1024u*1024u,false)||
@@ -389,19 +400,46 @@ void separation_descriptor(CInifile& catalog,const std::string& section,
        !digest(catalog.r_string(section.c_str(),"fit_hash"),input.fit_hash)){
         fail("separation_identity_descriptor");return;
     }
-    AssetFile accessories;
-    if(!file("accessories",accessories,1024u*1024u,false)){
+    if(!file("accessories",plan.accessories,1024u*1024u,false)){
         fail("separation_accessories_descriptor");return;
     }
+    plan.has_separation=true;plan.separation_reason.clear();
+}
+
+bool model_blob(const gfy_live::AssetFile& file,std::vector<u8>& data){
+    if(file.path.empty()||!FS.read_optional_blob("$game_meshes$",file.path.c_str(),file.max_bytes,data))return false;
+    return hash(data.data(),data.size())==file.expected;
+}
+
+void read_separation(const ModelReadPlan& plan,const gfy_live::AssetInput& asset,PreparedSeparation& out){
+    using namespace gfy_live;
+    out.reason=plan.separation_reason;
+    if(!plan.has_separation)return;
+    auto fail=[&](const char* why){out.ready=false;out.reason=why;};
+    auto& input=out.input;input=plan.separation;
+    // The separation worker consumes loose absolute paths. Retain its original provider policy.
+    for(auto* file:{&input.surface_bindings,&input.coat_roots,&input.physics_elements,&input.accessory_surfaces,&input.bone_frames}){
+        if(file->path.empty())continue;
+        string_path resolved;
+        if(!FS.exist(resolved,"$game_meshes$",file->path.c_str())){fail("separation_file_descriptor_or_provider");return;}
+        const DWORD attributes=GetFileAttributesA(resolved);
+        if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_DIRECTORY)){
+            fail("separation_file_descriptor_or_provider");return;}
+        file->path=resolved;
+    }
+    string_path map;
+    if(!FS.exist(map,"$game_meshes$",plan.accessories.path.c_str())){
+        fail("separation_accessories_descriptor");return;}
+    const DWORD attr=GetFileAttributesA(map);
+    if(attr==INVALID_FILE_ATTRIBUTES||(attr&FILE_ATTRIBUTE_DIRECTORY)){fail("separation_accessories_descriptor");return;}
     std::vector<u8> raw;
-    if(!bytes(catalog.r_string(section.c_str(),"accessories"),
-       catalog.r_string(section.c_str(),"accessories_sha256"),raw,1024u*1024u)||
+    if(!model_blob(plan.accessories,raw)||
        raw.size()<44||memcmp(raw.data(),"VXGEAR01",8)||
-       memcmp(raw.data()+8,staged.input.source_hash.data(),32)){
+       memcmp(raw.data()+8,asset.source_hash.data(),32)){
         fail("separation_accessories_identity");return;
     }
     u32 count=0;memcpy(&count,raw.data()+40,4);
-    if(count>staged.input.original_child_count||raw.size()!=44ull+28ull*count){
+    if(count>asset.original_child_count||raw.size()!=44ull+28ull*count){
         fail("separation_accessories_size");return;
     }
     std::set<u16> seen;
@@ -413,7 +451,7 @@ void separation_descriptor(CInifile& catalog,const std::string& section,
         memcpy(&accessory.original_anchor.x,record+4,8);
         memcpy(&accessory.original_anchor.y,record+12,8);
         memcpy(&accessory.original_anchor.z,record+20,8);
-        if(accessory.child>=staged.input.original_child_count||
+        if(accessory.child>=asset.original_child_count||
            accessory.physical_element>=64||!seen.insert(accessory.child).second||
            !std::isfinite(accessory.original_anchor.x)||
            !std::isfinite(accessory.original_anchor.y)||
@@ -422,7 +460,7 @@ void separation_descriptor(CInifile& catalog,const std::string& section,
         }
         input.accessories.push_back(accessory);
     }
-    staged.separation_ready=true;staged.separation_reason.clear();
+    out.ready=true;out.reason.clear();
 }
 gfy_live::Hash rig_hash(const xr_vector<RuntimeSkinBone>& rig){std::vector<u8>raw;for(const auto&b:rig){auto append=[&](const void*p,size_t n){auto*x=static_cast<const u8*>(p);raw.insert(raw.end(),x,x+n);};append(b.name.c_str(),b.name.size()+1);append(&b.parent,sizeof(b.parent));append(&b.model_to_bone,sizeof(b.model_to_bone));}return hash(raw.data(),raw.size());}
 gfy_live::Matrix matrix(const Fmatrix&m){gfy_live::Matrix out;out.row_major={m._11,m._21,m._31,m._41,m._12,m._22,m._32,m._42,m._13,m._23,m._33,m._43,m._14,m._24,m._34,m._44};return out;}
@@ -468,10 +506,26 @@ bool joint_profile(CScriptGameObject* npc,IKinematics*k,gfy_live::AssetInput&inp
     }
     input.joints=std::move(regions);return true;
 }
+std::unique_ptr<CInifile> model_catalog;
+bool missing_material=false;
+void warm_model_catalog(){
+    static bool checked=false;
+    if(checked)return;
+    string_path path;FS.update_path(path,"$game_config$","painter_fullbody_profiles.ltx");
+    if(FS.exist(path)){
+        model_catalog=std::make_unique<CInifile>(path,TRUE,TRUE,FALSE);
+        for(unsigned i=1;i<64;++i){
+            const auto key=std::to_string(i);
+            if(!model_catalog->line_exist("materials",key.c_str()))continue;
+            const auto dds=std::string(model_catalog->r_string("materials",key.c_str()))+".dds";
+            if(!FS.exist("$game_textures$",dds.c_str())){missing_material=true;break;}
+        }
+    }
+    checked=true;
+}
 PreparedQuality* fullbody_model(LPCSTR visual,std::string&error,bool target=false){
-    static std::unique_ptr<CInifile> catalog;
-    if(!catalog){string_path path;FS.update_path(path,"$game_config$","painter_fullbody_profiles.ltx");if(!FS.exist(path))return nullptr;
-        catalog=std::make_unique<CInifile>(path,TRUE,TRUE,FALSE);}
+    auto* catalog=model_catalog.get();
+    if(!catalog)return nullptr;
     std::string name=visual?visual:"";for(auto&c:name){if(c=='/')c='\\';else if(c>='A'&&c<='Z')c=char(c-'A'+'a');}
     if(name.size()>4&&name.substr(name.size()-4)==".ogf")name.resize(name.size()-4);
     if(!catalog->line_exist("models",name.c_str()))return nullptr;
@@ -505,61 +559,78 @@ PreparedQuality* fullbody_model(LPCSTR visual,std::string&error,bool target=fals
     const std::string original=name+".ogf";
     PreparedQuality staged;staged.fullbody=true;staged.access=++model_access;staged.input.source_hash=hex(digest.c_str());
     staged.input.damage_pitch=profile_quality_pitch[quality];
+    if(missing_material){error="fullbody_tissue_texture_missing";return nullptr;}
+    staged.read_plan=std::make_shared<ModelReadPlan>();
+    auto& plan=*staged.read_plan;
     staged.tissue_textures.resize(64);
     for(unsigned i=1;i<64;++i){const std::string key=std::to_string(i);if(!catalog->line_exist("materials",key.c_str()))continue;
         staged.tissue_textures[i]=catalog->r_string("materials",key.c_str());
-        const std::string path=std::string(staged.tissue_textures[i].c_str())+".dds";
-        if(!FS.exist("$game_textures$",path.c_str())){error="fullbody_tissue_texture_missing";return nullptr;}}
+    }
     if(!catalog->line_exist(section.c_str(),"children")){error="fullbody_missing_child_count";return nullptr;}
     const u32 children=catalog->r_u32(section.c_str(),"children");if(!children||children>=gfy_packed::max_child_slots){error="fullbody_child_count";return nullptr;}
     staged.input.original_child_count=u16(children);staged.input.source_child=0;
     const char* keys[]={"source_geometry","closed_envelope","base_occupancy","source_shading","occlusion_geometry","source_children","material_slots"};
-    std::vector<std::uint8_t>* arrays[]={&staged.input.source_geometry,&staged.input.closed_envelope,&staged.input.base_occupancy,&staged.input.source_shading,&staged.input.occlusion_geometry,&staged.input.source_children,&staged.input.material_slots,&staged.input.accessory_surfaces,&staged.input.render_field};
     std::array<std::string,10> relative;relative[0]=original;
-    staged.files[0].expected=hex(digest.c_str());staged.files_on_disk=true;
+    plan.files[0].expected=hex(digest.c_str());
     for(unsigned i=0;i<7;++i){const std::string checksum=std::string(keys[i])+"_sha256";
         if(!catalog->line_exist(section.c_str(),keys[i])||!catalog->line_exist(section.c_str(),checksum.c_str())){error="fullbody_profile_descriptor";return nullptr;}
-        relative[i+1]=catalog->r_string(section.c_str(),keys[i]);staged.files[i+1].expected=hex(catalog->r_string(section.c_str(),checksum.c_str()));
-        staged.files[i+1].max_bytes=(i==2?64u:32u)*1024u*1024u;
+        relative[i+1]=catalog->r_string(section.c_str(),keys[i]);plan.files[i+1].expected=hex(catalog->r_string(section.c_str(),checksum.c_str()));
+        plan.files[i+1].max_bytes=(i==2?64u:32u)*1024u*1024u;
     }
     if(catalog->line_exist(section.c_str(),"accessory_surfaces")||catalog->line_exist(section.c_str(),"accessory_surfaces_sha256")){
         if(!catalog->line_exist(section.c_str(),"accessory_surfaces")||
            !catalog->line_exist(section.c_str(),"accessory_surfaces_sha256")||
-           !painter_voxel_native::digest(catalog->r_string(section.c_str(),"accessory_surfaces_sha256"),staged.files[8].expected)){
+           !painter_voxel_native::digest(catalog->r_string(section.c_str(),"accessory_surfaces_sha256"),plan.files[8].expected)){
             error="fullbody_ocular_source_descriptor";return nullptr;}
         relative[8]=catalog->r_string(section.c_str(),"accessory_surfaces");
         if(relative[8].empty()){error="fullbody_ocular_source_descriptor";return nullptr;}
-        staged.files[8].max_bytes=64u*1024u*1024u;
+        plan.files[8].max_bytes=64u*1024u*1024u;
     }
     // R57: optional offline-baked render-only cut field (replaces the closure build at preparation).
     if(catalog->line_exist(section.c_str(),"render_field")||catalog->line_exist(section.c_str(),"render_field_sha256")){
         if(!catalog->line_exist(section.c_str(),"render_field")||
            !catalog->line_exist(section.c_str(),"render_field_sha256")||
-           !painter_voxel_native::digest(catalog->r_string(section.c_str(),"render_field_sha256"),staged.files[9].expected)){
+           !painter_voxel_native::digest(catalog->r_string(section.c_str(),"render_field_sha256"),plan.files[9].expected)){
             error="fullbody_render_field_descriptor";return nullptr;}
         relative[9]=catalog->r_string(section.c_str(),"render_field");
         if(relative[9].empty()){error="fullbody_render_field_descriptor";return nullptr;}
-        staged.files[9].max_bytes=64u*1024u*1024u;
+        plan.files[9].max_bytes=64u*1024u*1024u;
     }
-    for(unsigned i=0;i<relative.size();++i){if((i==8||i==9)&&relative[i].empty())continue;string_path resolved;
-        if(!FS.exist(resolved,"$game_meshes$",relative[i].c_str())){error="fullbody_profile_file_missing";return nullptr;}
-        staged.files[i].path=resolved;
-        const DWORD attributes=GetFileAttributesA(resolved);
-        if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_DIRECTORY))staged.files_on_disk=false;
-    }
-    if(!staged.files_on_disk){
-        // Archived providers retain the VFS path. Never substitute a different
-        // provider to make background loading succeed. Loose release assets
-        // are read, hashed and decoded entirely on the preparation worker.
-        for(unsigned i=0;i<relative.size();++i){if((i==8||i==9)&&relative[i].empty())continue;std::vector<u8> original_bytes;auto&out=i?*arrays[i-1]:original_bytes;
-            IReader*reader=FS.r_open("$game_meshes$",relative[i].c_str());if(!reader){error="fullbody_profile_file_missing";return nullptr;}
-            bool valid=reader->length()>0&&reader->length()<=staged.files[i].max_bytes;
-            if(valid){out.resize(reader->length());memcpy(out.data(),reader->pointer(),reader->length());}FS.r_close(reader);
-            if(!valid||hash(out.data(),out.size())!=staged.files[i].expected){error="fullbody_profile_hash_or_size";return nullptr;}}
-    }
-    separation_descriptor(*catalog,section,staged);
+    for(unsigned i=0;i<relative.size();++i)plan.files[i].path=std::move(relative[i]);
+    separation_descriptor(*catalog,section,plan);
     staged.warm=true;return &model_assets.emplace(asset_key,std::move(staged)).first->second;
 }
+void describe_legacy(PreparedQuality& selected,unsigned quality){
+    selected.input.source_hash=hex(profile_source_sha);selected.input.source_child=profile_source_child;
+    selected.input.original_child_count=profile_children;
+    auto plan=std::make_shared<ModelReadPlan>();
+    plan->file_count=6;
+    plan->files[0].path=std::string(profile_source_alias)+".ogf";plan->files[0].expected=selected.input.source_hash;
+    for(unsigned i=0;i<5;++i){auto& f=plan->files[i+1];
+        f.path=i==2?profile_quality_files[quality]:profile_files[i];
+        f.expected=hex(i==2?profile_quality_hashes[quality]:profile_hashes[i]);}
+    selected.read_plan=std::move(plan);
+}
+const char* read_model_plan(const ModelReadPlan& plan,gfy_live::AssetInput& input,PreparedSeparation& separation){
+    std::vector<u8> original;
+    std::vector<u8>* blobs[]={&original,&input.source_geometry,&input.closed_envelope,&input.base_occupancy,
+        &input.source_shading,&input.occlusion_geometry,&input.source_children,&input.material_slots,&input.accessory_surfaces,&input.render_field};
+    for(unsigned i=0;i<plan.file_count;++i){
+        if(i>=8&&plan.files[i].path.empty())continue;
+        if(!model_blob(plan.files[i],*blobs[i]))return "fullbody_profile_hash_or_size";
+        if(i==0)std::vector<u8>().swap(original);
+    }
+    read_separation(plan,input,separation);
+    return nullptr;
+}
+}
+void painter_voxel_preload_catalog(){painter_voxel_native::warm_model_catalog();}
+
+// The Lua admission gate supplies the normalized visual key from visual_name().
+bool painter_voxel_catalog_has_key(LPCSTR visual_key)
+{
+    const auto* catalog = painter_voxel_native::model_catalog.get();
+    return visual_key && *visual_key && catalog && catalog->line_exist("models", visual_key);
 }
 bool painter_voxel_live_warm()
 {
@@ -573,7 +644,8 @@ bool painter_voxel_live_warm()
         gfy_live::AssetInput staged;staged.source_hash=hex(profile_source_sha);staged.source_child=profile_source_child;staged.original_child_count=profile_children;
         std::vector<std::uint8_t>* arrays[]={&staged.source_geometry,&staged.closed_envelope,&staged.base_occupancy,&staged.source_shading,&staged.occlusion_geometry};
         for(unsigned i=0;i<5;++i)if(!bytes(i==2?profile_quality_files[quality]:profile_files[i],i==2?profile_quality_hashes[quality]:profile_hashes[i],*arrays[i]))return reject("profile_hash_or_size");
-        install_memory_policy();if(!pool)pool=gfy_live::make_pool(4,gfy_live::pool_max_owners);if(!pool)return reject(gfy_live::last_failure());selected.input=std::move(staged);selected.warm=true;state(4,65535,0);
+        install_memory_policy();if(!pool)pool=gfy_live::make_pool(4,gfy_live::pool_max_owners);if(!pool)return reject(gfy_live::last_failure());describe_legacy(selected,quality);
+        selected.warmed_legacy=std::make_shared<gfy_live::AssetInput>(std::move(staged));selected.warm=true;state(4,65535,0);
         Msg("[painter_voxel_live] phase=warm source=%s profile_files=5 workers=2 max_owners=32 quality=%u pitch_mm=%.3f per_hit_file_reads=0",profile_source_sha,quality,profile_quality_pitch[quality]*1000);return true;
 
 }
@@ -581,7 +653,21 @@ bool CCharacterPhysicsSupport::BindPainterVoxelLive(bool target)
 {
     using namespace painter_voxel_native;
     // The player's target (aimed at or shot, any distance). A bind already in progress continues on its schedule.
-    if(target&&!m_painter_voxel_live){m_painter_voxel_bind_target=true;if(m_painter_voxel_bind_requested)return true;}
+    if(target && !m_painter_voxel_live){
+        const bool first_target=!m_painter_voxel_bind_target;
+        m_painter_voxel_bind_target=true;
+        if(m_painter_voxel_bind_requested){
+            if(first_target){
+                if(auto job=m_painter_outfit_job.lock())job->promote();
+                // A target has reserved queue slots. Submit on the next update
+                // without shortening shell, capacity or low-memory backoffs.
+                if(m_painter_waiting_slot)m_painter_voxel_bind_retry_at=Device.dwTimeContinual;
+            }
+            return true;
+        }
+    }
+    m_painter_outfit_job.reset();
+    m_painter_waiting_slot=false;
     m_painter_voxel_bind_failed=false;
     auto reject=[&](const char* why){m_painter_voxel_bind_requested=false;m_painter_voxel_bind_failed=true;m_painter_voxel_bind_target=false;drop_held_hits(m_EntityAlife.ID(),"bind_rejected");
         state(-1,m_EntityAlife.ID(),0);Msg("[painter_voxel_live] id=%u phase=rejected reason=%s",m_EntityAlife.ID(),why);return false;};
@@ -616,34 +702,42 @@ bool CCharacterPhysicsSupport::BindPainterVoxelLive(bool target)
         if(model_error=="fullbody_asset_budget")return budget_wait();
         if(!model_error.empty())return reject(model_error.c_str());
         if(!model){if(xr_strcmp(*m_EntityAlife.cNameVisual(),profile_source_alias))return reject("model_not_in_fullbody_catalog");
-            if(!selected_quality().warm&&!painter_voxel_live_warm())return false;model=&selected_quality();}
+            model=&selected_quality();
+            if(!model->read_plan)describe_legacy(*model,unsigned(painter_voxel_effective_quality()));}
         auto& selected=*model;auto& input=selected.input;auto& asset=selected.asset;auto& prepared_rig=selected.prepared_rig;
         if(!pool)pool=gfy_live::make_pool(4,gfy_live::pool_max_owners);if(!pool)return reject(gfy_live::last_failure());
         auto owner=std::make_shared<PainterVoxelLiveOwner>();owner->visual=k;owner->shell=m_pPhysicsShell;owner->thread=Device.m_geometry_publish_thread?Device.m_geometry_publish_thread:GetCurrentThreadId();owner->geometry=k->LL_RenderGeometryGeneration();owner->exact_rig.resize(k->LL_BoneCount());
         owner->tissue_textures=selected.tissue_textures;
         owner->original_children=input.original_child_count;
-        owner->separation_ready=selected.separation_ready;
-        if(owner->separation_ready)owner->separation_input=selected.separation_input;
-        // Prewarm the separation caches (pristine topology, physics map) on the low-priority warm thread at bind, so the
-        // first sever of this model does not pay them cold (~150-220 ms measured on the thigh fixture).
-        if(owner->separation_ready&&asset)(void)gfy_live::warm_separation_async(asset,owner->separation_input);
         for(u16 i=0;i<k->LL_BoneCount();++i){auto&b=owner->exact_rig[i];b.name=k->LL_BoneName_dbg(i);b.parent=k->LL_GetData(i).GetParentID();b.model_to_bone=k->LL_GetData(i).m2b_transform;}
         if(owner->lifecycle.observe(m_EntityAlife.g_Alive(),reinterpret_cast<std::uintptr_t>(m_pPhysicsShell))==painter_voxel_binding::Phase::rejected)return reject("bind_lifecycle");
         const auto rig=rig_hash(owner->exact_rig);if(asset&&prepared_rig!=rig)return reject("prepared_rig_mismatch");
-        if(selected.fullbody&&!asset){
+        if(!asset){
             if(selected.preparing){if(prepared_rig!=rig)return reject("preparing_rig_mismatch");
                 if(m_painter_voxel_bind_target)selected.preparing->promote(); // queued for a range bind: the target's now
-                std::string error;if(!selected.preparing->poll(asset,error)){state(5,m_EntityAlife.ID(),0);m_painter_voxel_bind_requested=true;return true;}
-                selected.preparing.reset();if(!asset){if(out_of_memory(error.c_str()))return memory_busy("asset_preparation");selected.preparation_error=error;return reject(error.c_str());}}
-            else{if(!joint_profile(m_EntityAlife.lua_game_object(),k,input))return reject("invalid_or_missing_script_joint_profile");
+                std::string error;if(!selected.preparing->poll(asset,error)){m_painter_outfit_job=selected.preparing;state(5,m_EntityAlife.ID(),0);m_painter_voxel_bind_requested=true;return true;}
+                selected.preparing.reset();if(!asset){if(out_of_memory(error.c_str()))return memory_busy("asset_preparation");selected.preparation_error=error;return reject(error.c_str());}
+                selected.separation_ready=selected.read_result->ready;
+                selected.separation_reason=std::move(selected.read_result->reason);
+                selected.separation_input=std::move(selected.read_result->input);
+                selected.read_result.reset();selected.warmed_legacy.reset();}
+            else{if(selected.fullbody&&!joint_profile(m_EntityAlife.lua_game_object(),k,input))return reject("invalid_or_missing_script_joint_profile");
                 input.analytic_channels=true;input.allow_renderer_rebuild=true;input.rig_hash=rig;prepared_rig=rig;
                 // The player's target is prepared before the range binds waiting in the queue.
-                selected.preparing=selected.files_on_disk?gfy_live::prepare_asset_files_async(input,selected.files,hash,m_painter_voxel_bind_target):gfy_live::prepare_asset_async(input,{},m_painter_voxel_bind_target);
-                if(!selected.preparing){if(!xr_strcmp(gfy_live::last_failure(),"asset_preparation_queue_full")){state(5,m_EntityAlife.ID(),0);m_painter_voxel_bind_requested=true;return true;}
+                auto result=std::make_shared<PreparedSeparation>();
+                selected.preparing=gfy_live::prepare_checked_asset_async(input,[plan=selected.read_plan,warm=selected.warmed_legacy,result](gfy_live::AssetInput& task)->const char*{
+                    if(warm){ // An explicit legacy warm command already read these bytes.
+                        task.source_geometry=warm->source_geometry;task.closed_envelope=warm->closed_envelope;
+                        task.base_occupancy=warm->base_occupancy;task.source_shading=warm->source_shading;
+                        task.occlusion_geometry=warm->occlusion_geometry;return nullptr;}
+                    return read_model_plan(*plan,task,*result);
+                },m_painter_voxel_bind_target);
+                if(selected.preparing){selected.read_result=std::move(result);m_painter_outfit_job=selected.preparing;}
+                if(!selected.preparing){if(!xr_strcmp(gfy_live::last_failure(),"asset_preparation_queue_full")){m_painter_waiting_slot=true;state(5,m_EntityAlife.ID(),0);m_painter_voxel_bind_requested=true;return true;}
                     if(out_of_memory(gfy_live::last_failure()))return memory_busy("asset_submission");return reject(gfy_live::last_failure());}state(5,m_EntityAlife.ID(),0);m_painter_voxel_bind_requested=true;return true;}
         }
-        if(!asset){input.analytic_channels=true;input.allow_renderer_rebuild=true;input.rig_hash=rig;asset=gfy_live::prepare_asset(input);if(!asset){if(out_of_memory(gfy_live::last_failure()))return memory_busy("asset_preparation");return reject(gfy_live::last_failure());}prepared_rig=rig;}
-        // The model's separation caches, now that the asset exists (the request above only ran when it already did).
+        owner->separation_ready=selected.separation_ready;
+        if(owner->separation_ready)owner->separation_input=selected.separation_input;
         if(owner->separation_ready&&asset)(void)gfy_live::warm_separation_async(asset,owner->separation_input);
         {
             // Parsed immutable data belongs to the asset. Do not retain duplicate raw blobs.
@@ -715,6 +809,8 @@ void CCharacterPhysicsSupport::CancelPainterVoxelLive()
     if(auto* object=m_EntityAlife.cast_stalker())painter_cranial_remnants::forget(*object);
     painter_damaged_fragment::cancel(m_EntityAlife.ID());painter_explosions::cancel_orphan_stash(m_EntityAlife);
     painter_voxel_native::drop_held_hits(m_EntityAlife.ID(),"owner_canceled");
+    m_painter_outfit_job.reset();
+    m_painter_waiting_slot=false;
     m_painter_voxel_bind_requested=false;m_painter_voxel_bind_failed=false;m_painter_voxel_bind_retry_at=0;m_painter_voxel_bind_target=false;
     std::shared_ptr<PainterVoxelReadyLink> link;
     if(m_painter_voxel_live){
@@ -1045,7 +1141,17 @@ void CCharacterPhysicsSupport::QueuePainterVoxelLive()
     if(!painter_voxel_native::held_hits.empty()&&!m_painter_voxel_live){const auto held=painter_voxel_native::held_hits.find(m_EntityAlife.ID());
         if(held!=painter_voxel_native::held_hits.end()&&(!m_painter_voxel_bind_requested||Device.dwTimeGlobal-held->second.since>(m_painter_voxel_bind_target?30000u:10000u)))
             painter_voxel_native::drop_held_hits(m_EntityAlife.ID(),m_painter_voxel_bind_requested?"bind_timeout":"bind_stopped");}
-    if(m_painter_voxel_bind_requested&&!m_painter_voxel_live&&s32(Device.dwTimeContinual-m_painter_voxel_bind_retry_at)>=0){m_painter_voxel_bind_requested=false;m_painter_voxel_bind_retry_at=Device.dwTimeContinual+250;BindPainterVoxelLive();}
+    if(m_painter_voxel_bind_requested && !m_painter_voxel_live){
+        bool due=s32(Device.dwTimeContinual-m_painter_voxel_bind_retry_at)>=0;
+        if(!due && m_painter_voxel_bind_target){
+            if(auto job=m_painter_outfit_job.lock())due=job->ready();
+        }
+        if(due){
+            m_painter_voxel_bind_requested=false;
+            m_painter_voxel_bind_retry_at=Device.dwTimeContinual+250;
+            BindPainterVoxelLive();
+        }
+    }
     if(m_painter_voxel_live)painter_voxel_native::govern(); // rate-limited, all owners
     if(m_painter_voxel_live&&m_painter_voxel_live->shader_warm_requested&&Device.m_geometry_publish_thread&&GetCurrentThreadId()==Device.m_geometry_publish_thread)
         if(auto*k=smart_cast<IKinematics*>(m_EntityAlife.Visual())){m_painter_voxel_live->shader_warm_requested=false;WarmPainterVoxelShaders(k);}

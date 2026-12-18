@@ -14,6 +14,9 @@
 #include "profiler.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "Inventory.h"
+#if __has_include("../Include/xrRender/PainterWoundedAnimation.h")
+#include "../Include/xrRender/PainterWoundedAnimation.h"
+#endif
 
 void CStalkerAnimationManager::play_delayed_callbacks()
 {
@@ -66,6 +69,14 @@ IC void CStalkerAnimationManager::play_script_impl()
 	legs().reset();
 
 	const CStalkerAnimationScript& selected = assign_script_animation();
+	bool authored_pose = false;
+#if __has_include("../Include/xrRender/PainterWoundedAnimation.h")
+	authored_pose = object().wounded() && object().g_Alive() &&
+		death_stumble::is_pinned_private_wounded_motion(*m_skeleton_animated, selected.animation());
+#endif
+	m_painter_wounded_pose.store(authored_pose, std::memory_order_relaxed);
+	if (authored_pose)
+		head().reset();
 	script().animation(selected.animation());
 	if (selected.use_movement_controller())
 	{
@@ -84,8 +95,10 @@ IC void CStalkerAnimationManager::play_script_impl()
 		selected.use_movement_controller(),
 		selected.local_animation(),
 		false,
-		m_script_bone_part_mask
+		authored_pose ? CStalkerAnimationPair::all_bone_parts : m_script_bone_part_mask
 	);
+	if (authored_pose)
+		return;
 
 	head().animation(assign_head_animation());
 	head().play(m_skeleton_animated, head_play_callback, false, false);
@@ -116,6 +129,7 @@ bool CStalkerAnimationManager::play_script()
 {
 	if (script_animations().empty())
 	{
+		m_painter_wounded_pose.store(false, std::memory_order_relaxed);
 		m_start_new_script_animation = false;
 		script().reset();
 		return (false);
@@ -221,7 +235,10 @@ void CStalkerAnimationManager::play_legs()
 void CStalkerAnimationManager::update_impl()
 {
 	if (!object().g_Alive())
+	{
+		m_painter_wounded_pose.store(false, std::memory_order_relaxed);
 		return;
+	}
 
 	update_tracks();
 	play_delayed_callbacks();

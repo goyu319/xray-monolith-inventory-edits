@@ -153,6 +153,7 @@ public:
 	virtual void SetBlendDestroyCallback(IBlendDestroyCallback* cb);
 	// Low level interface
 	MotionID LL_MotionID(LPCSTR B);
+	MotionID LL_PrivateDeathMotionID(LPCSTR name);
 	u16 LL_PartID(LPCSTR B);
 
 	CBlend* LL_PlayFX(u16 bone, MotionID motion, float blendAccrue, float blendFalloff, float Speed, float Power);

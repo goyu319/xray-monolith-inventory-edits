@@ -3,6 +3,7 @@
 
 //#include "dx10RSManager.h"
 #include "dx10StateCache.h"
+#include "../../xrRender/PainterAtmosState.h" // Painter V13: Atmospherics RC8 blood decals
 
 dx10State::dx10State() :
 	m_pRasterizerState(0),
@@ -59,7 +60,8 @@ HRESULT dx10State::Apply()
 	if (m_uiStencilRef != -1)
 		StateManager.SetStencilRef(m_uiStencilRef);
 	VERIFY(m_pBlendState);
-	StateManager.SetBlendState(m_pBlendState);
+	// Painter V13: the blood decal blend while BloodEngine's Atmospherics RC8 decal pass runs (PainterAtmosFixup.h)
+	StateManager.SetBlendState(painter_atmos_fixup_blend() ? painter_atmos_fixup_blend() : m_pBlendState);
 	StateManager.SetAlphaRef(m_uiAlphaRef);
 
 	SSManager.GSApplySamplers(m_GSSamplers);

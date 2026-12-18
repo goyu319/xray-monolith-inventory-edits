@@ -53,10 +53,13 @@ inline std::shared_ptr<const Cached> prepare(const SnapshotPtr& snapshot){
  if(needed<=budget)for(auto it=cache.entries.begin();used>budget-needed&&it!=cache.entries.end();){if(it->use_count()==1){used-=(*it)->image.pixels.size()*sizeof(PainterBloodTextureCodec::Pixel);it=cache.entries.erase(it);}else ++it;}
  if(needed>budget||used>budget-needed)throw std::runtime_error("blood_texture_cache_budget");
  struct Reader {IReader* p=nullptr;~Reader(){if(p)FS.r_close(p);}} reader;
+ std::vector<unsigned char> bytes;
+ if(!FS.read_cached_decal(snapshot->source.p->path.c_str(),bytes)){
  reader.p=FS.r_open(snapshot->source.p->path.c_str());if(!reader.p)throw std::runtime_error("blood_texture_source_unavailable");
  if(reader.p->length()!=snapshot->source.p->byteCount)throw std::runtime_error("blood_texture_source_size_changed");
  if(reader.p->length()>128u*1024u*1024u)throw std::runtime_error("blood_texture_source_budget");
- const auto* data=static_cast<const unsigned char*>(reader.p->pointer());std::vector<unsigned char> bytes(data,data+reader.p->length());
+ const auto* data=static_cast<const unsigned char*>(reader.p->pointer());bytes.assign(data,data+reader.p->length());
+ }
  if(!cache.decoder||!cache.decoder->matches(snapshot->device.p))cache.decoder.reset(new PainterBloodTextureWorker::Decoder(snapshot->device.p));
  auto value=std::make_shared<Cached>();value->snapshot=snapshot;value->image=cache.decoder->decode(*snapshot,bytes);cache.entries.push_back(value);return value;
 }

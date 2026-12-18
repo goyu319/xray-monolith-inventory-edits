@@ -106,6 +106,12 @@ private:
 public:
 #ifdef USE_DX11
     xrCriticalSection& PainterBloodCreationGuard(){return creationGuard;}
+    bool PainterBloodWallmarkBaseOnly();
+    // Painter's runtime material work never waits for these locks: it tries compileGuard, then creationGuard (the order
+    // every shader creator here takes them) and backs off when either is busy, for example while the model prefetch
+    // thread compiles a shader
+    bool PainterTryEnterCreation(){if(!compileGuard.TryEnter())return false;if(creationGuard.TryEnter())return true;compileGuard.Leave();return false;}
+    void PainterLeaveCreation(){creationGuard.Leave();compileGuard.Leave();}
 #endif
 	CTextureDescrMngr m_textures_description;
 	xr_vector<std::pair<shared_str, R_constant_setup*>> v_constant_setup;
@@ -313,6 +319,21 @@ private:
 #if RENDER == R_R4
 // Whether a mesh with this shader may be drawn as scope glass (ResourceManager.cpp).
 bool scope_glass_source_shader(LPCSTR shader);
+#endif
+
+#ifdef USE_DX11
+// Scoped form of CResourceManager::PainterTryEnterCreation / PainterLeaveCreation
+class PainterCreationTryGuard
+{
+	CResourceManager& resources;
+	const bool owned;
+public:
+	explicit PainterCreationTryGuard(CResourceManager& r) : resources(r), owned(r.PainterTryEnterCreation()) {}
+	~PainterCreationTryGuard() { if (owned) resources.PainterLeaveCreation(); }
+	bool owns_lock() const { return owned; }
+	PainterCreationTryGuard(const PainterCreationTryGuard&) = delete;
+	PainterCreationTryGuard& operator=(const PainterCreationTryGuard&) = delete;
+};
 #endif
 
 #endif //ResourceManagerH

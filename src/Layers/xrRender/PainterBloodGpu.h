@@ -106,7 +106,7 @@ inline bool bound(const ref_shader& source,const Gpu& gpu){
 }
 inline bool clone(const ref_shader& source,Gpu& gpu,ref_shader& result,xr_string& why,CloneProgress* progress=nullptr){
     if(!source||!gpu.cellTexture){why="blood_material_missing";return false;}
-    xrCriticalSectionTryGuard creation(DEV->PainterBloodCreationGuard());if(!creation.owns_lock()){why="blood_material_busy";return false;}
+    PainterCreationTryGuard creation(*DEV);if(!creation.owns_lock()){why="blood_material_busy";return false;}
     CloneProgress whole;CloneProgress& state=progress?*progress:whole;
     if(state.source._get()!=source._get()){const unsigned seen=state.seen;state=CloneProgress();state.source=source;state.seen=seen;} // steps of another material never continue here
     unsigned& changed=state.changed;

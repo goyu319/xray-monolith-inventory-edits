@@ -40,6 +40,7 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "CharacterPhysicsSupport.h"
+#include "PainterWoundedContext.inl"
 
 #ifdef PROJECTOR_NEW
 #include "searchlight.h"

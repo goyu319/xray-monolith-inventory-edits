@@ -245,8 +245,15 @@ inline bool clone(CResourceManager& resources,const ref_shader& source,const ref
                 const bool volume=attempt<=0,withTear=attempt<0;
                 const VolumeNames names=volumeNames(pair,withTear,withTear?"tear":(piece?"piece":"wall"));
                 if(volume){
-                    if(element.passes.size()+2>SHADER_PASSES_MAX)continue;
-                    if(!exists(names.vertexA,".vs")||!exists(names.pixelA,".ps")||!exists(names.vertexB,".vs")||!exists(names.pixelB,".ps"))continue;
+                    const char* unavailable = nullptr;
+                    if(element.passes.size()+2>SHADER_PASSES_MAX) unavailable = "pass_capacity";
+                    else if(!exists(names.vertexA,".vs")||!exists(names.pixelA,".ps")||!exists(names.vertexB,".vs")||!exists(names.pixelB,".ps"))
+                        unavailable = "program_file_missing";
+                    if(unavailable) {
+                        Msg("! [painter_mask_only] volume_program_refused why=%s element=%u exterior=%s interior=%s",
+                            unavailable,n,names.pixelA.c_str(),names.pixelB.c_str());
+                        continue;
+                    }
                 }
                 ref_pass a,b;xr_string refusal;
                 bool madeA=make(names.vertexA,names.dentA,names.pixelA,withTear,withTear,a,refusal);

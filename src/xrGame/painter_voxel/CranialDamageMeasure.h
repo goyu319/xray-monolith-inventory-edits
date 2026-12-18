@@ -3,6 +3,12 @@
 // attachment test; upper skull/brain loss is measured here without pretending
 // that the thin articulation disk covers the whole damaged head.
 struct CranialMeasure {
+ struct RestBounds {
+  Vec axis{}, centre{};
+  double low{}, high{};
+  bool available{};
+ };
+ RestBounds restBounds[2]{};
  JointMeasure tissue,brain;bool valid{};
  CranialDamage evaluate(const Grid&grid)const {
   CranialDamage result;if(!valid)return result;

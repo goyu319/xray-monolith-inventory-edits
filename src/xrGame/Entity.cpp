@@ -23,6 +23,8 @@
 #include "Inventory.h"
 #include "Weapon.h"
 
+extern int painter_death_stumble;
+
 #define BODY_REMOVE_TIME		600000
 
 //////////////////////////////////////////////////////////////////////
@@ -131,6 +133,8 @@ void CEntity::Hit(SHit* pHDS)
 	// If Local() - perform some logic
 	if (Local() && !g_Alive() && !AlreadyDie() && (m_killer_id == ALife::_OBJECT_ID(-1)))
 	{
+		if (painter_death_stumble && pHDS->painter_alive_before == 1)
+			pHDS->painter_death_stumble_fatal = true;
 		KillEntity(pHDS->whoID);
 	}
 	//must be last!!! @slipch

@@ -16,10 +16,13 @@ inline Result normalize(std::string& vs,std::string& ps,int skin,std::string_vie
     const bool shadow=ps=="dumb" && ds==std::string("DX11\\tess_shadow")+std::string(suffix);
     if(!shadow && ds!=hs)return Result::Unsupported;
     const bool alpha=ps=="deffer_base_aref_bump"+std::string(suffix);
-    if(!shadow && !alpha && ps!="deffer_base_bump"+std::string(suffix))return Result::Unsupported;
+    const bool atoc=ps=="deffer_base_atoc_aref_bump"+std::string(suffix);
+    if(!shadow && !alpha && !atoc && ps!="deffer_base_bump"+std::string(suffix))return Result::Unsupported;
     std::string_view options=suffix.substr(1,suffix.size()-2);
     auto take=[&](std::string_view key){if(options.substr(0,key.size())!=key)return false;options.remove_prefix(key.size());return true;};
-    const bool pn=take("TESS_PN,"),hm=take("TESS_HM,");if(!pn&&!hm)return Result::Unsupported;
+    const bool pn=take("TESS_PN,");
+    const bool hm=take("TESS_HM,");
+    if(!pn&&!hm)return Result::Unsupported;
     // Model programs don't export a level lightmap channel. Never map that variant to a non-LMH skinned VS.
     if(take("USE_LM_HEMI,"))return Result::Unsupported;
     const bool detail=take("USE_TDETAIL,"),detailBump=take("USE_TDETAIL_BUMP,");
@@ -30,7 +33,7 @@ inline Result normalize(std::string& vs,std::string& ps,int skin,std::string_vie
     // then refuses it (constant_contract_changed).
     (void)detailBumpBound;
     vs=detail||detailBump?"deffer_model_bump_d":"deffer_model_bump";
-    ps=alpha?"deffer_base_aref_bump":"deffer_base_bump";
+    ps=atoc?"deffer_base_atoc_aref_bump":(alpha?"deffer_base_aref_bump":"deffer_base_bump");
     if(detail||detailBump)ps+="_d";
     return Result::Converted;
 }

@@ -44,6 +44,8 @@ int LuaPanic(CLuaVirtualMachine* tpLuaVM);
 	bool bfLoadBuffer(CLuaVirtualMachine* tpLuaVM, LPCSTR caBuffer, size_t tSize, LPCSTR caScriptName,
 	                  LPCSTR caNameSpaceName = 0);
 	bool bfLoadFileIntoNamespace(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNamespaceName, bool bCall);
+	bool bfLoadFileIntoNamespace(CLuaVirtualMachine* tpLuaVM, LPCSTR caScriptName, LPCSTR caNamespaceName,
+	                             bool bCall, u64* effectiveSourceHash);
 	bool bfGetNamespaceTable(CLuaVirtualMachine* tpLuaVM, LPCSTR caName);
 	CLuaVirtualMachine* get_namespace_table(CLuaVirtualMachine* tpLuaVM, LPCSTR caName);
 	bool bfIsObjectPresent(CLuaVirtualMachine* tpLuaVM, LPCSTR caIdentifier, int type);

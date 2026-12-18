@@ -36,6 +36,7 @@ public:
 	IC LPCSTR get_bone_name() const;
 	LPCSTR get_ammo_section() const { return m_ammo.valid()?m_ammo.section:""; }
 	u32 get_ammo_pellet_count() const { return m_ammo.valid()?m_ammo.pellet_count:0; }
+	LPCSTR get_ammo_shell_key() const;
 	float get_ammo_armor_piercing() const { return m_ammo.valid()?m_ammo.armor_piercing:0.f; }
 	float get_ammo_impact_power() const { return m_ammo.valid()?m_ammo.impact_power:0.f; }
 	bool get_ammo_provenance_valid() const { return m_ammo.valid(); }
@@ -46,6 +47,7 @@ public:
 	}
 	IC int painter_armor_penetration_for(const SHit* hit) const;
 private:
+	mutable char m_ammo_shell_key[17]{};
 	const SHit* m_painter_hit_origin=nullptr;
 	CScriptGameObject* m_painter_original_draftsman=nullptr;
 	int m_painter_armor_penetration=-1;

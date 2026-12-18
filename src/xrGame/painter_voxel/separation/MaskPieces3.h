@@ -1102,10 +1102,13 @@ inline std::vector<bound_surface::Piece> build(const gfy_packed::Mesh&published,
  const FloatPadArea fpArea=P>=2?floatPadArea(grid,published.tissue_field,hmPad.get(),R,freshIdx,own,hmBig):FloatPadArea();
  for(std::size_t k=0;k<P;++k){auto&piece=out[k];piece.volume_component=components[k];auto&mesh=piece.mesh;
   unsigned next=originalChildren; // splitfix: appended slots start right after the original children in every piece; numbered above the source's own appended slots, a cut part's pieces left a gap the native packet check refuses (no re-split was ever staged)
-  for(std::size_t c=0;c<children.size();++c){const auto&src=children[c];const auto&list=sel[c].tris.empty()?std::vector<std::uint32_t>():sel[c].tris[k];if(list.empty())continue;
+  for(std::size_t c=0;c<children.size();++c){const auto&src=children[c];if(sel[c].tris.empty())continue;const auto&list=sel[c].tris[k];if(list.empty())continue;
    for(const auto&a:sel[c].anchors[k]){auto [entry,freshA]=piece.constrained_anchors.emplace(a);need(freshA||entry->second==a.second,"mask_piece3_frozen_anchor_conflict");}
    gfy_packed::Child child;child.material=0;child.material_source_child=src.material_source_child;child.skin_clip=true;
    if(src.child_index<originalChildren)child.child_index=src.child_index;else{need(next<gfy_packed::max_child_slots,"mask_piece3_child_slots");child.child_index=std::uint16_t(next++);}
+   child.indices.reserve(3*list.size());
+   child.original_faces.reserve(list.size());
+   child.vertices.reserve(std::min(src.vertices.size(),list.size()));
    std::vector<std::int32_t> map(src.vertices.size(),-1);const bool faces=src.original_faces.size()*3==src.indices.size();
    for(const auto t:list){for(int j=0;j<3;++j){const auto v=src.indices[3*t+j];
      if(map[v]<0){map[v]=std::int32_t(child.vertices.size());child.vertices.push_back(src.vertices[v]);}

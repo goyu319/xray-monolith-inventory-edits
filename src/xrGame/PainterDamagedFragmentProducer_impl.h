@@ -136,7 +136,8 @@ inline bool decisions(const gfy_live::SeparationOutput& input,
     auto plan=[&](const gfy_live::SeparationPiece& piece,
                   std::vector<part_child_ownership::Decision>& out){
         std::vector<bool> packed(original_children,false),retained(original_children,false);
-        for(const auto& child:piece.mesh.children)if(child.child_index<original_children){
+        const auto& mesh=input.native_stump && piece.component==input.source_component ? *input.native_stump : piece.mesh;
+        for(const auto& child:mesh.children)if(child.child_index<original_children){
             if(packed[child.child_index])return false;
             packed[child.child_index]=!child.vertices.empty()&&!child.indices.empty();
         }

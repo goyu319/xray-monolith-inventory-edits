@@ -75,5 +75,11 @@ inline const char* volumeProfile(unsigned samples,const std::string& semantic) {
     if(samples==1 && semantic=="7050ac5d3c12a17377812906bc1d4bae5e65c2db7b1b643c6d25d1152d01d68c")return "1a61960d46e51c314be6fd3324084ce4374466a4107e9f7430102751a668d9ab"; // skinfast
     if(samples==2 && semantic=="ad74188674fe0c236e5fb06014c659d0b979fa9c94460c3de26b736b5a85257d")return "1a61960d46e51c314be6fd3324084ce4374466a4107e9f7430102751a668d9ab"; // skinfast
     if(samples==4 && semantic=="f4c6ebfce8cddecc4461bc899e3c56cfcd23a2ace505f9ccc27e87ca7e49c7c9")return "1a61960d46e51c314be6fd3324084ce4374466a4107e9f7430102751a668d9ab"; // skinfast
+    if(samples==1 && semantic=="6879d807b695a5d3b44096c089fb55f0376718ede54bc6daaa02d5e0bb0a28f3")return "4ca7d2af46d7f2d1df975f48118c96580dcc985df3795292c415b54055aed411";
+    if(samples==2 && semantic=="a84e341bf4610de2e3b5d8ce664bfa66fe26a2e5617e9f34470787a2b3c06473")return "4ca7d2af46d7f2d1df975f48118c96580dcc985df3795292c415b54055aed411";
+    if(samples==4 && semantic=="4a0d5881fa818a7d7479a5226d2a69c1396d68d5e9000e21f6e5779de0cbfc4d")return "4ca7d2af46d7f2d1df975f48118c96580dcc985df3795292c415b54055aed411";
+    if(samples==1 && semantic=="9d701fb44c8ae8f7c78a88026be169b8a1a669a339df08a59869c6d321ed75da")return "45f6ea6e4991ec008be60c7fea2236bcf3c17b44bbf2b70845faf72437e49081";
+    if(samples==2 && semantic=="7de9159596666a2e7a08b057c88bd3e0c2629a31c9b7b39060d8bc9187d3102c")return "45f6ea6e4991ec008be60c7fea2236bcf3c17b44bbf2b70845faf72437e49081";
+    if(samples==4 && semantic=="ba91d8131766908e90337b6d97cfde194a6f3aeda72d28d871c1f30f7fb655e6")return "45f6ea6e4991ec008be60c7fea2236bcf3c17b44bbf2b70845faf72437e49081";
     return nullptr;
 }

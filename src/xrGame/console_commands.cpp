@@ -80,6 +80,7 @@ int painter_ragdoll_capture_next = 0;
 // without this class (R35, 2026-10-17: the test profile must struggle like the co-op profile); 1 = the native controller
 // takes the first 2.4 s of a stalker death and the Lua probe painter_native_active_ragdoll reports it. Read per death.
 int painter_native_ragdoll = 0;
+int painter_death_stumble = 0;
 extern int painter_sever_hold;    // R63 (PainterVoxelLive_impl.h): 1 = a killing hit Painter severs freezes its death shell until the sever
 extern int painter_sever_hold_ms; // longest wait (real ms) before the frozen shell starts anyway
 extern XRCORE_API int g_painter_log; // xrCore/log.cpp: 1 = Painter's lines reach the log (the MCM support log switch)
@@ -3821,6 +3822,7 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "painter_ragdoll_capture_next", &painter_ragdoll_capture_next, 0, 1);
 	CMD1(CCC_PainterRagdollCapture, "painter_ragdoll_capture");
 	CMD4(CCC_Integer, "painter_native_ragdoll", &painter_native_ragdoll, 0, 1);
+	CMD4(CCC_Integer, "painter_death_stumble", &painter_death_stumble, 0, 1);
 	CMD4(CCC_Integer, "painter_sever_hold", &painter_sever_hold, 0, 1);
 	CMD4(CCC_Integer, "painter_sever_hold_ms", &painter_sever_hold_ms, 0, 2000);
 	CMD4(CCC_Integer, "painter_log", &g_painter_log, 0, 1);

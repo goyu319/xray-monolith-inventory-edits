@@ -8,6 +8,9 @@
 #pragma warning(disable:4995)
 #include <direct.h>
 #include <fcntl.h>
+#include <fstream>
+#include "rt_lzo1x.h"
+#include "PainterDecalReadAhead.h"
 #include <sys\stat.h>
 #define _SILENCE_EXPERIMENTAL_FILESYSTEM_DEPRECATION_WARNING
 #include <experimental\filesystem>
@@ -307,6 +310,7 @@ CLocatorAPI::CLocatorAPI()
     :m_auth_lock(MUTEX_PROFILE_ID(CLocatorAPI::m_auth_lock))
 #endif // PROFILE_CRITICAL_SECTIONS
 {
+    m_decalCache.reset(new painter_decal_io::Cache(*this));
 	m_Flags.zero();
 	// get page size
 	SYSTEM_INFO sys_inf;
@@ -318,6 +322,7 @@ CLocatorAPI::CLocatorAPI()
 
 CLocatorAPI::~CLocatorAPI()
 {
+    m_decalCache->stop();
 	VERIFY(0 == m_iLockRescan);
 	_dump_open_files(1);
 }
@@ -456,6 +461,7 @@ IReader* open_chunk(void* ptr, u32 ID)
 
 void CLocatorAPI::LoadArchive(archive& A, LPCSTR entrypoint)
 {
+    m_decalCache->invalidate();
 	// Create base path
 	string_path fs_entry_point;
 	fs_entry_point[0] = 0;
@@ -618,6 +624,7 @@ void CLocatorAPI::ProcessArchive(LPCSTR _path)
 
 void CLocatorAPI::unload_archive(CLocatorAPI::archive& A)
 {
+    m_decalCache->invalidate();
 	files_lock_guard guard(m_files_lock);
 
 	clear_file_lookup_cache();
@@ -1017,6 +1024,7 @@ void CLocatorAPI::_initialize(u32 flags, LPCSTR target_folder, LPCSTR fs_name)
 
 void CLocatorAPI::_destroy()
 {
+    m_decalCache->stop();
 	xrLogger::CloseLog();
 	clear_file_lookup_cache();
 
@@ -1541,6 +1549,60 @@ CStreamReader* CLocatorAPI::rs_open(LPCSTR path, LPCSTR _fname)
 	return (r_open_impl<CStreamReader>(path, _fname));
 }
 
+// Optional worker input. The index snapshot owns the archive mapping until the read ends.
+// A removed or truncated loose mod file must refuse the asset without an engine assertion.
+void CLocatorAPI::request_decal_read_ahead(LPCSTR names)
+{
+    try {m_decalCache->request(names);} catch (const std::exception&) { /* Optional cache. */ }
+}
+
+LPCSTR CLocatorAPI::decal_read_ahead_status(){return m_decalCache->status();}
+
+bool CLocatorAPI::read_cached_decal(LPCSTR resolved,std::vector<u8>& output)
+{
+    return m_decalCache->read(resolved,output);
+}
+
+bool CLocatorAPI::read_optional_blob(LPCSTR path, LPCSTR name, size_t limit, std::vector<u8>& bytes)
+{
+    string_path filename;
+    file_open_data entry;
+    if (!check_for_file(path, name, filename, entry))
+        return false;
+    if (entry.desc.vfs == 0xffffffff)
+    {
+        std::ifstream input(filename, std::ios::binary | std::ios::ate);
+        const std::streamoff length = input.tellg();
+        if (length <= 0 || static_cast<unsigned long long>(length) > limit)
+            return false;
+        input.seekg(0);
+        bytes.resize(static_cast<size_t>(length));
+        return bool(input.read(reinterpret_cast<char*>(bytes.data()), length));
+    }
+    const size_t length = entry.desc.size_real;
+    const u32 compressed = entry.desc.size_compressed;
+    const u32 offset = entry.desc.ptr;
+    if (!length || length > limit || !compressed || !entry.mapping || !dwAllocGranularity ||
+        offset > entry.archive_size || compressed > entry.archive_size - offset)
+        return false;
+    const u32 start = offset - offset % dwAllocGranularity;
+    const size_t prefix = offset - start;
+    std::unique_ptr<const void, decltype(&UnmapViewOfFile)> view(
+        MapViewOfFile(entry.mapping.get(), FILE_MAP_READ, 0, start, prefix + compressed), &UnmapViewOfFile);
+    if (!view)
+        return false;
+    const u8* source = static_cast<const u8*>(view.get()) + prefix;
+    bytes.resize(length);
+    if (length == compressed)
+    {
+        memcpy(bytes.data(), source, length);
+        return true;
+    }
+    lzo_uint decoded = static_cast<lzo_uint>(length);
+    return lzo1x_decompress_safe(source, compressed, bytes.data(), &decoded, nullptr) == LZO_E_OK &&
+        decoded == length;
+}
+
 IReader* CLocatorAPI::r_open(LPCSTR path, LPCSTR _fname)
 {
 	// Painter V13 source edits are applied where the engine reads shader and script sources
@@ -1899,6 +1961,28 @@ bool CLocatorAPI::file_replace(LPCSTR src, LPCSTR dest)
 	return true;
 }
 
+bool CLocatorAPI::file_replace_atomic(LPCSTR src,LPCSTR dest)
+{
+    if(!src || !dest || !*src || !*dest || !_stricmp(src,dest))return false;
+    check_pathes();
+    VerifyPath(dest);
+    files_lock_guard guard(m_files_lock);
+    clear_file_lookup_cache();
+    files_it S=file_find_it_nolock(src);
+    if(S==m_files.end())return false;
+    // No unlink: a failed or interrupted replacement preserves the old record.
+    if(!MoveFileExA(src,dest,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return false;
+    file replacement=*S;
+    replacement.name=xr_strlwr(xr_strdup(dest));
+    files_it D=file_find_it_nolock(dest);
+    if(D!=m_files.end()) {
+        char* old=LPSTR(D->name);m_files.erase(D);xr_free(old);
+    }
+    char* old=LPSTR(S->name);m_files.erase(S);xr_free(old);
+    m_files.insert(replacement);
+    return true;
+}
+
 int CLocatorAPI::file_length(LPCSTR src)
 {
 	check_pathes();
@@ -1941,6 +2025,17 @@ void CLocatorAPI::update_path(xr_string& dest, LPCSTR initial, LPCSTR src)
 {
 return get_path(initial)->_update(dest,src);
 }*/
+
+bool CLocatorAPI::file_provider_stamp(LPCSTR name, std::array<u32, 7>& stamp)
+{
+    check_pathes();
+    xrSRWLockGuard guard(m_files_lock, true);
+    auto it = file_find_it_nolock(name);
+    if (it == m_files.end())
+        return false;
+    stamp = {m_impact_sound_scan_generation, it->vfs, it->ptr, it->crc, it->size_real, it->size_compressed, it->modif};
+    return true;
+}
 
 u32 CLocatorAPI::get_file_age(LPCSTR nm)
 {
@@ -1992,6 +2087,8 @@ void CLocatorAPI::rescan_path(LPCSTR full_path, BOOL bRecurse)
 		files_lock_guard guard(m_files_lock);
 		files_it I = m_files.lower_bound(desc);
 
+        bool decals_invalidated = false;
+		bool impacts_invalidated = false;
 		size_t base_len = xr_strlen(full_path);
 		for (; I != m_files.end();)
 		{
@@ -2003,6 +2100,12 @@ void CLocatorAPI::rescan_path(LPCSTR full_path, BOOL bRecurse)
 			if (entry.vfs != 0xFFFFFFFF) continue;
 			const char* entry_begin = entry.name + base_len;
 			if (!bRecurse && strstr(entry_begin, "\\")) continue;
+            if (!decals_invalidated && strstr(entry.name,"\\wm\\wm_blood")) { m_decalCache->invalidate(); decals_invalidated=true; }
+            if (!impacts_invalidated && strstr(entry.name, "\\material\\bullet\\collide\\"))
+            {
+                ++m_impact_sound_scan_generation;
+                impacts_invalidated = true;
+            }
 			// erase item
 			char* str = LPSTR(cur_item->name);
 			xr_free(str);
