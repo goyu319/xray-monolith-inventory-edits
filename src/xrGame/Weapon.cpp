@@ -326,7 +326,7 @@ bool CWeapon::ShadowHoldXForm(IKinematics* K, const Fmatrix& root, u16 boneL, u1
 		N.crossproduct(D, R);
 		// Collinear grip axes cannot define an item frame: keep the last valid item pose
 		if (!_valid(N) || fis_zero(N.square_magnitude()))
-			return;
+			return false;
 		N.normalize();
 
 		mRes.set(R, N, D, mR.c);

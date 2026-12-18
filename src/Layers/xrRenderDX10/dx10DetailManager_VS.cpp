@@ -2549,7 +2549,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 #ifdef USE_DX11
 				// Grass instancing as SSS 24 / Atmospherics ship it: the bound element's vertex shader reads the blades from a
 				// StructuredBuffer at t0 (1 = drawn from the model's own buffers, 2 = another layout: not drawn)
-				if (const u8 sss = hw_SssType(twin ? twin : &*Object.shader->E[lod_id]))
+				if (const u8 sss = hw_SssType(twin ? &*twin->E : &*Object.shader->E[lod_id]))
 				{
 					if (sss == 1)
 						hw_Render_sss(Object, vis, L);
