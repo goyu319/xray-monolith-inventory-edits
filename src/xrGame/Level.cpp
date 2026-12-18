@@ -827,13 +827,42 @@ void CLevel::ProcessSpawnEvents()
         events.swap(spawn_events->queue);
         spawn_events_data->clear();
     }
-    for(auto& event:events){
+    // GOYU (from smoke v0.7.8): in play, spread a burst over frames. One stalker with its script binder costs
+    // about 13 ms, and A-Life often brings a squad online at once. The queue order (parentless objects first, then
+    // their items) is kept, so an item never runs before its deferred parent. Loading screens spawn everything at
+    // once. Painter's admission still decides each event that does run.
+    const bool spread = !Device.dwPrecacheFrame && !load_screen_renderer.b_registered;
+    CTimer budget;
+    budget.Start();
+    size_t next = 0;
+    for(; next < events.size(); ++next){
+        if (spread && next && budget.GetElapsed_ms_f() > 4.f)
+            break;
+        auto& event = events[next];
         const auto result=m_painter_spawn_stream?m_painter_spawn_stream->Admit(event,true):painter_stream::Admission::Forward;
         if(result==painter_stream::Admission::Held)continue;
         if(result==painter_stream::Admission::Retry){
             xrSRWLockGuard guard(prefetch_lock);spawn_events->queue.push_back(std::move(event));continue;
         }
         if(PainterDispatchSpawn(event)&&m_painter_spawn_stream)m_painter_spawn_stream->SpawnApplied(event);
+    }
+    deferred_spawn_ids.clear();
+    if (next < events.size())
+    {
+        // the M_EVENTs of objects that have not spawned yet wait for them (ProcessGameEvents)
+        for (size_t i = next; i < events.size(); ++i)
+        {
+            NET_Packet P;
+            events[i].implication(P);
+            u16 parent_id;
+            shared_str section;
+            deferred_spawn_ids.push_back(GetSpawnInfo(P, parent_id, section));
+        }
+        std::sort(deferred_spawn_ids.begin(), deferred_spawn_ids.end());
+        xrSRWLockGuard guard(prefetch_lock);
+        auto& queue = spawn_events->queue;
+        queue.insert(queue.begin(), std::make_move_iterator(events.begin() + next),
+            std::make_move_iterator(events.end()));
     }
 }
 
@@ -870,6 +899,16 @@ void CLevel::ProcessGameEvents()
 			auto data = make_intrusive<ProcessGameEventsData>();
 			auto& P = data->P;
 			it->implication(P);
+#ifdef SPAWN_ANTIFREEZE
+			// an event for an object whose spawn was deferred to a later frame runs after it spawns, in order
+			if (!deferred_spawn_ids.empty() && M_EVENT == ID &&
+				std::binary_search(deferred_spawn_ids.begin(), deferred_spawn_ids.end(), dest))
+			{
+				events_to_postpone.push_back(*it);
+				it++;
+				continue;
+			}
+#endif
 
             if(m_painter_spawn_stream&&(ID==M_EVENT||(ID==M_SPAWN&&!m_painter_spawn_stream->Ordinary(painter_event)))){
                 const auto admission=m_painter_spawn_stream->Admit(painter_event,false);

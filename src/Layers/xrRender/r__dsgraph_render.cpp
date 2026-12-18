@@ -1382,19 +1382,29 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 	static shared_str c_wind_setup = "wind_setup";
 	const float WindDir = g_pGamePersistent->Environment().CurrentEnv->wind_direction;
 	const float WindVel = g_pGamePersistent->Environment().CurrentEnv->wind_velocity;
+#ifdef USE_DX11
+	// GOYU: a target made after the level load (the scope view on first aim) can be without its water shader;
+	// the old GOYU engine crashed here (read at 0x10) aiming at water. Skip the water for that target instead.
+	ref_shader* waterShader = nullptr;
+	if (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice)
+	{
+		waterShader = RImplementation.o.ssfx_ice ? &RImplementation.Target->s_ssfx_ice : &RImplementation.Target->s_ssfx_water;
+		if (!*waterShader)
+		{
+			if (clearGraph)
+				RGraph.mapWater.clear();
+			return;
+		}
+	}
+#endif
     for (auto& N : RGraph.mapWater)
 	{
 		dxRender_Visual* V = N.pVisual;
 		VERIFY(V);
 
 #ifdef USE_DX11
-		if (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice)
-		{
-			if (!RImplementation.o.ssfx_ice)
-				RCache.set_Shader(RImplementation.Target->s_ssfx_water);
-			else
-				RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
-		}
+		if (waterShader)
+			RCache.set_Shader(*waterShader);
 #endif
 
 		RCache.set_xform_world(*N.pMatrix);
