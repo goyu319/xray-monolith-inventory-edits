@@ -786,6 +786,8 @@ void CRender::destroy()
 	extern void sun_cascade_cache_release();
 	sun_cascade_cache_release(); // cached sun cascade shadow maps (R_sun.cpp)
 	RuntimeShaderCache::Clear(false); // BloodEngine: before the resource manager goes (ref_shader)
+	extern void light_shadow_cache_release();
+	light_shadow_cache_release(); // static shadow cache atlases (lights_render.cpp)
 	xr_delete(Models);
 	RuntimeShaderCache::Clear(false); // stages and model refs are gone; release field textures now.
 	xr_delete(TargetMain); // pip delete by owner, Target may still point at the SVP after an aborted pass

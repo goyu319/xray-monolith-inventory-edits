@@ -732,6 +732,8 @@ void CRender::level_Unload()
 	RuntimeShaderCache::Clear(false); // wound child shader handles of this level's NPCs
 	PainterFire::Clear(); // fires, their lights and shader handles
 
+	extern void light_shadow_cache_release();
+	light_shadow_cache_release(); // cached shadow maps of this level's lights (lights_render.cpp)
 	GMBase.clear();
 	GMRainWet.clear();
 	for (sun::cascade& cascade : m_sun_cascades)
