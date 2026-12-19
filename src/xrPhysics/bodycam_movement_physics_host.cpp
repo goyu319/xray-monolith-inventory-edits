@@ -161,7 +161,7 @@ void Host::Tune(CPHSimpleCharacter& c)
 	const dBodyID body = c.m_body;
 	const dReal* v = dBodyGetLinearVel(body); // the body's own array: follows every set below
 	const dReal* p = dBodyGetPosition(body);
-	const bool climbing = c.m_elevator_state.ClimbingState();
+	const bool climbing = c.m_elevator_state.Active(); // GOYU: at a ladder too, not only climbing
 	CObject* const self = smart_cast<CObject*>(c.PhysicsRefObject());
 	s.step_down = false;
 
@@ -198,7 +198,7 @@ bool Host::StepContact(CPHSimpleCharacter& c, dContact* contact, bool& do_collid
 {
 	State& s = c.m_bodycam_physics;
 	if (!Active(s) || !do_collide || !c.is_control || c.b_lose_control || c.b_jump || c.b_jumping ||
-		c.m_elevator_state.ClimbingState())
+		c.m_elevator_state.Active())
 		return false;
 	const dGeomID g = bo ? contact->geom.g1 : contact->geom.g2;
 	if (g != c.m_wheel && g != c.m_shell_transform)
@@ -279,6 +279,10 @@ bool Host::StepContact(CPHSimpleCharacter& c, dContact* contact, bool& do_collid
 bool Host::LimitVelocity(CPHSimpleCharacter& c)
 {
 	State& s = c.m_bodycam_physics;
+	// On a ladder the stock limiter caps the whole speed, down included; the walk cap below lets a fall run free,
+	// so a ladder descent slid away and the landing killed (GOYU 2026-12-19).
+	if (c.m_elevator_state.Active()) // on or at a ladder (near, climbing, leaving)
+		return false;
 	if (c.b_lose_control || c.b_external_impulse)
 		return false; // no walk cap in the air or under a hit impulse
 	const Input input = GameInput();
