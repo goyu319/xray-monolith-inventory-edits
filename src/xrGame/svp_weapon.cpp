@@ -7,6 +7,7 @@
 #include "level.h"
 #include "../xrEngine/gamemtllib.h"
 #include "player_hud.h"
+#include "HUDManager.h"
 #include "../xrEngine/svp_gameplay_cvars.h"
 #include "svp_projectile_math.h"
 #include "../xrEngine/svp_reference_optics.h"
@@ -256,7 +257,10 @@ void CWeapon::PublishSvpWeaponPose()
 	pose.camera_up.set(Device.vCameraTop);
 	pose.camera_forward.set(Device.vCameraDirection);
 	const float effective_zero = svp_effective_zero(*this, sight, sight_ok, configured_zero);
-	pose.fire_ray_target_valid = SvpProjectile::ResolveRay(pp.defs.start, pp.defs.dir, pp.barrel_blocked, sight.position, sight.direction,
+	// GOYU 2026-12-19: with firepos off (g_firepos_zoom 0) the shot starts at the eye, as everywhere else; only its
+	// direction goes to the zero point. From the muzzle, cover under the sight line ate the shots.
+	const bool from_eye = pp.barrel_blocked || !HUD().FireposActive();
+	pose.fire_ray_target_valid = SvpProjectile::ResolveRay(pp.defs.start, pp.defs.dir, from_eye, sight.position, sight.direction,
 		sight_ok, effective_zero, pose.muzzle_pos, pose.fire_ray_pos, pose.fire_ray_dir, &pose.fire_ray_target);
 	pose.fire_ray_zero = effective_zero;
 	pose.frame = Device.dwFrame;
