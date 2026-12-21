@@ -42,6 +42,7 @@ XRSOUND_API extern float psSoundGainLimit; // snd_gain_limit: max source gain (1
 XRSOUND_API extern float psSoundMaxDistanceMultiplier;
 XRSOUND_API extern float psSoundMaxAIDistanceMultiplier;
 XRSOUND_API extern float psSoundOcclusionScale;
+XRSOUND_API extern int psSoundOcclusionUpdateMS; // snd_occlusion_update_ms: 0 = legacy occlusion query every update
 XRSOUND_API extern int psSoundOcclusionUpdateMS;
 XRSOUND_API extern Flags32 psSoundFlags;
 XRSOUND_API extern int psSoundTargets;

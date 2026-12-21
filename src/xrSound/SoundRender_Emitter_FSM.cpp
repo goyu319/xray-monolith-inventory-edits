@@ -409,7 +409,9 @@ float CSoundRender_Emitter::query_occlusion(const bool force)
 		occlusion_next_update_time = now + interval * phase;
 		return occlusion_target_volume;
 	}
-	if (interval > 0.f && !SoundRender->try_begin_occlusion_query())
+	// GOYU 2026-12-21: a starting sound always gets a fresh ray (as before v0.7.7). Denied here it kept the
+	// 1.0 of a new emitter, so a shot behind a wall started unmuffled whenever a firefight used up the budget.
+	if (!force && interval > 0.f && !SoundRender->try_begin_occlusion_query())
 	{
 		// Keep the last valid value and retry on a deterministic sub-interval.
 		// Target-bound emitters run before purely simulated emitters, so a denied
