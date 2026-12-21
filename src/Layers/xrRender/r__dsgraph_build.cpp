@@ -759,7 +759,12 @@ void CDSGraphManager::add_Dynamic(IRenderVisual* piVisual, Fmatrix* xform)
 			add_Dynamic(pV->m_lod, xform);
 		else
 		{
-			if (get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
+			// R1 redraws the same pose for local lights after the base pass.
+			if (
+#if RENDER==R_R1
+				RImplementation.phase == CRender::PHASE_NORMAL ||
+#endif
+				get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
 				pV->CalculateBones(TRUE);
 			if (!get_UI3D() && main_occlusion() && !bus_mask_only)
 				pV->CalculateWallmarks();
@@ -827,7 +832,12 @@ void CDSGraphManager::add_Dynamic(dxRender_Visual* pVisual, Fmatrix* xform)
 			add_Dynamic(pV->m_lod, xform);
 		else
 		{
-			if (get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
+			// R1 redraws the same pose for local lights after the base pass.
+			if (
+#if RENDER==R_R1
+				RImplementation.phase == CRender::PHASE_NORMAL ||
+#endif
+				get_UI3D() || ((val_busTag & ~ShaderBus::hud_mask_bits) && bus_mask_runs()))
 				pV->CalculateBones(TRUE);
 			if (!get_UI3D() && main_occlusion() && !bus_mask_only)
 				pV->CalculateWallmarks();
