@@ -253,6 +253,15 @@ float Play(const HUD_SOUND_ITEM& item, HUD_SOUND_ITEM::SSnd& s, const CObject* p
 		return 1.f - indoor;
 	if (indoor <= 0.f)
 		return 1.f;
+	// GOYU 2026-12-21: the indoor takes are stereo files, and the engine plays a stereo file as 2D at the listener
+	// unless Steam Audio keeps it in the world. An NPC's tail taken indoors therefore rang at the player's ear at full
+	// volume wherever the shooter was. Without Steam Audio an NPC keeps its own (mono, positional) outdoor tail.
+	if (!(flags & sm_2D))
+	{
+		if (!SteamAudio::RendersWorldSounds())
+			return 1.f;
+		flags |= sm_SteamAudioWorld;
+	}
 	// Preserve the player's dry-shot/indoor-tail balance when applying the indoor shot boost.
 	// NPC tails are positional and keep their authored level.
 	const float tail_boost = (flags & sm_2D) ? shot_gain : 1.f;
