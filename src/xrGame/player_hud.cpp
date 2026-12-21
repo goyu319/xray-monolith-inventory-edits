@@ -259,9 +259,17 @@ void attachable_hud_item::set_bone_visible(const shared_str& bone_name, BOOL bVi
 	if (bone_id == BI_NONE)
 	{
 		if (bSilent) return;
-		R_ASSERT2(
-			0, make_string("model [%s] has no bone [%s]", pSettings->r_string(m_sect_name, "item_visual"), bone_name.
-				c_str()).c_str());
+		// GOYU 2026-12-21: a missing bone is logged once, not fatal. Mods that swap a gun's HUD model (Chintsuujyou
+		// SCAR / Glock 19) meet attachment systems (GOAT/OWC) that expect wpn_scope etc. on the old model.
+		static xr_set<shared_str> s_goyu_missing_bone_said;
+		const shared_str key = make_string("%s|%s", m_sect_name.c_str(), bone_name.c_str()).c_str();
+		if (s_goyu_missing_bone_said.find(key) == s_goyu_missing_bone_said.end())
+		{
+			s_goyu_missing_bone_said.insert(key);
+			Msg("! [GOYU] model [%s] has no bone [%s] (section [%s]); skipped", pSettings->r_string(m_sect_name, "item_visual"),
+				bone_name.c_str(), m_sect_name.c_str());
+		}
+		return;
 	}
 	bVisibleNow = m_model->LL_GetBoneVisible(bone_id);
 	if (bVisibleNow != bVisibility)
