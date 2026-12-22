@@ -621,6 +621,12 @@ int out_of_memory_handler(size_t size)
 		if (release(size))
 			return 1;
 
+	// The statistics and the crash save below use strings and files
+	if (g_pStringContainer)
+		g_pStringContainer->unlock_failed_dock();
+	if (xr_FS)
+		xr_FS->unlock_failed_file_add();
+
 	Msg("* [x-ray]: OOM requesting %lld bytes", size);
 
 	if (g_full_memory_stats_callback)
