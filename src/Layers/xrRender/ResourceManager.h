@@ -267,6 +267,7 @@ public:
 	void DeferredUpload();
 	void DeferredUnload();
 	void UnloadAllTexturesOnLevelUnload();
+	void ReloadTextureFile(LPCSTR path);
 	void Evict();
     void EvictStalledTextures();
     void EvictIdleStaging(); // GOYU 2026-12-12
