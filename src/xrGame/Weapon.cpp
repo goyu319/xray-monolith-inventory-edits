@@ -3872,12 +3872,13 @@ bool CWeapon::RayTransformHud(Fmatrix& matrix)
 	matrix = hi->m_item_transform;
 	matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
 	matrix.mulB_43(Fmatrix().translate(measures.m_fire_point_offset));
+	GoyuTurnOntoBarrel(matrix);
 	return true;
 }
 
 // GOYU: some HUD models (Kmack rigs: Beretta 1301, USP45 Compact) have the barrel along the fire bone's X axis,
 // while the shot leaves along the bone's Z axis - 90 degrees off, which those weapons hide with aimpos = false (every
-// shot then goes to the screen centre, away from the gun and its laser under Bodycam). goyu_fire_direction in the HUD
+// shot then goes to the screen centre, away from the gun and its laser under Bodycam). goyu_fire_axis in the HUD
 // section names the barrel axis; the shot is turned onto it and fired along the barrel.
 bool CWeapon::GoyuFireDirection(Fvector& dir)
 {
@@ -3886,9 +3887,9 @@ bool CWeapon::GoyuFireDirection(Fvector& dir)
 	{
 		m_goyu_fire_dir_sect = sect;
 		m_goyu_has_fire_dir = false;
-		if (sect.size() && pSettings->section_exist(sect) && pSettings->line_exist(sect, "goyu_fire_direction"))
+		if (sect.size() && pSettings->section_exist(sect) && pSettings->line_exist(sect, "goyu_fire_axis"))
 		{
-			Fvector v = pSettings->r_fvector3(sect, "goyu_fire_direction");
+			Fvector v = pSettings->r_fvector3(sect, "goyu_fire_axis");
 			if (_valid(v) && v.magnitude() > EPS_L)
 			{
 				m_goyu_fire_dir = v.normalize();
@@ -3898,6 +3899,31 @@ bool CWeapon::GoyuFireDirection(Fvector& dir)
 	}
 	dir = m_goyu_fire_dir;
 	return m_goyu_has_fire_dir;
+}
+
+// Both ray paths need it: RayTransform (world) and RayTransformHud (camera-relative, Slop-Ray).
+void CWeapon::GoyuTurnOntoBarrel(Fmatrix& matrix)
+{
+	Fvector barrel_local, k;
+	if (!GoyuFireDirection(barrel_local))
+		return;
+	matrix.transform_dir(k, barrel_local);
+	if (!_valid(k) || k.magnitude() <= EPS_L)
+		return;
+	k.normalize();
+	Fvector up = matrix.j;
+	if (fis_zero(up.magnitude()) || _abs(up.dotproduct(k)) > 0.99f * up.magnitude())
+		up = matrix.k;
+	Fvector i, j;
+	i.crossproduct(up, k);
+	if (fis_zero(i.magnitude()))
+		return;
+	i.normalize();
+	j.crossproduct(k, i);
+	j.normalize();
+	matrix.i = i;
+	matrix.j = j;
+	matrix.k = k;
 }
 
 Fmatrix CWeapon::RayTransform()
@@ -3914,31 +3940,7 @@ Fmatrix CWeapon::RayTransform()
 		matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
 		matrix.mulB_43(Fmatrix().translate(measures.m_fire_point_offset));
 
-		// GOYU: turn the shot onto the barrel axis the HUD section names (goyu_fire_direction)
-		Fvector barrel_local;
-		if (GoyuFireDirection(barrel_local))
-		{
-			Fvector k;
-			matrix.transform_dir(k, barrel_local);
-			if (_valid(k) && k.magnitude() > EPS_L)
-			{
-				k.normalize();
-				Fvector up = matrix.j;
-				if (fis_zero(up.magnitude()) || _abs(up.dotproduct(k)) > 0.99f * up.magnitude())
-					up = matrix.k;
-				Fvector i, j;
-				i.crossproduct(up, k);
-				if (!fis_zero(i.magnitude()))
-				{
-					i.normalize();
-					j.crossproduct(k, i);
-					j.normalize();
-					matrix.i = i;
-					matrix.j = j;
-					matrix.k = k;
-				}
-			}
-		}
+		GoyuTurnOntoBarrel(matrix);
 	}
 	else
 	{

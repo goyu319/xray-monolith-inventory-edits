@@ -1367,6 +1367,57 @@ void CHudItem::Ray(SPickParam& pp)
 	// Trace from the resulting transform
 	pp.defs.start = matrix.c;
 	pp.defs.dir = matrix.k;
+	GoyuConvergeOnBarrel(pp);
+}
+
+// GOYU: with g_firepos off the hip shot leaves the eye parallel to the barrel, so it lands beside the laser dot by
+// the whole eye-to-muzzle offset at any distance. Trace the real barrel line and aim the eye ray at the point it
+// hits. Fades out while aiming, where the sights are zeroed for the parallel ray. g_goyu_barrel_converge 0 = off.
+void CHudItem::GoyuConvergeOnBarrel(SPickParam& pp)
+{
+	extern int g_goyu_barrel_converge;
+	if (!g_goyu_barrel_converge || !GetHUDmode() || HUD().FireposActive() || !HUD().AimposActive())
+		return;
+	if (Level().Cameras().GetCamEffector(cefDemo))
+		return;
+	CWeapon* weapon = cast_weapon();
+	if (!weapon)
+		return;
+	const float hip = 1.f - clampr(weapon->GetZRotatingFactor(), 0.f, 1.f);
+	Fmatrix muzzle;
+	if (hip <= EPS_L || !RayTransformHud(muzzle))
+		return;
+
+	// Same projection as the shot itself (Ray), so both are in the space the gun is seen in
+	Fmatrix proj = Fmatrix().build_projection(
+		deg2rad(GetBaseHudFov() * 83.f),
+		Device.fASPECT,
+		R_VIEWPORT_NEAR,
+		g_pGamePersistent->Environment().CurrentEnv->far_plane
+	);
+	if (Device.hud_frame_relative())
+		Device.hud_frame_to_world_proj(muzzle, proj);
+	else
+		Device.hud_to_world(muzzle, proj);
+	if (!_valid(muzzle) || muzzle.k.magnitude() <= EPS_L)
+		return;
+	muzzle.k.normalize();
+
+	SPickParam barrel;
+	barrel.InitPick();
+	barrel.defs.start = muzzle.c;
+	barrel.defs.dir = muzzle.k;
+	const float range = HUD().DoPick(barrel) ? barrel.result.range : barrel.defs.range;
+
+	Fvector dir = Fvector().mad(muzzle.c, muzzle.k, range).sub(pp.defs.start);
+	if (!_valid(dir) || dir.magnitude() <= EPS_L)
+		return;
+	dir.normalize();
+	// Muzzle pressed against something: the point is beside the eye, keep the parallel ray
+	if (dir.dotproduct(pp.defs.dir) < 0.7f)
+		return;
+	dir.lerp(pp.defs.dir, dir, hip);
+	pp.defs.dir = dir.normalize();
 }
 
 void CHudItem::UpdatePick()

@@ -88,6 +88,7 @@ extern int painter_bone_visibility_timing;
 int g_goyu_painter_asset_cap_mb = 0; // 0 = auto (PainterVoxelLive_impl.h)
 float g_goyu_npc_step_volume = 1.f; // GOYU: NPC and mutant footstep volume (step_manager.cpp)
 BOOL print_ik_warnings = FALSE; // was declared by Painter's removed combat AI
+int g_goyu_barrel_converge = 1; // GOYU: hip shots land where the barrel line (laser dot) hits (HudItem.cpp)
 int g_goyu_bone_hide_rebuild = 0; // rebuild a body's physics shell when a script hides/shows a bone (Painter merge, upstream 2026.11)
 
 #ifdef DEBUG
@@ -3828,6 +3829,7 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "painter_log", &g_painter_log, 0, 1);
 	CMD1(CCC_PainterAliveReference, "painter_alive_reference_id");
 	CMD4(CCC_Integer, "painter_bone_visibility_timing", &painter_bone_visibility_timing, 0, 1);
+	CMD4(CCC_Integer, "g_goyu_barrel_converge", &g_goyu_barrel_converge, 0, 1);
 	CMD4(CCC_Integer, "goyu_bone_hide_rebuild", &g_goyu_bone_hide_rebuild, 0, 1);
 	CMD4(CCC_Integer, "painter_asset_cap_mb", &g_goyu_painter_asset_cap_mb, 0, 16384); // body data budget, 0 = auto; read once per session
 	CMD4(CCC_Float, "snd_npc_step_volume", &g_goyu_npc_step_volume, 0.f, 4.f); // GOYU: NPC and mutant footsteps, times this

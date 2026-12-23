@@ -356,6 +356,7 @@ public:
 
 	void ApplyAimModifiers(Fmatrix& matrix);
 	virtual Fmatrix RayTransform();
+	void GoyuConvergeOnBarrel(SPickParam& pp);
 	virtual bool RayTransformHud(Fmatrix& matrix) { return false; }
 	virtual void g_fireParams(SPickParam& pp) {};
 	virtual void Ray(SPickParam& pp);
