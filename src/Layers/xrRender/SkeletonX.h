@@ -54,6 +54,9 @@ protected:
 	u16 ChildIDX;
 	bool scope_surface_cached = false;
 	std::vector<scope_surface_frame> scope_surface_frames;
+	bool svp_lens_basis_cached = false;
+	bool svp_lens_basis_valid = false;
+	Fmatrix svp_lens_local_basis;
 	void BindScopeSurfaceFrames(CBoneInstance* render_bones);
 
 	// render-mode specifics
@@ -138,6 +141,7 @@ public:
 	// three- and four-bone vertices across bones, which the fit does not follow.
 	bool ScopeSurfaceGeometry(std::vector<scope_surface_vertex>& vertices, std::vector<unsigned>& indices);
 	bool SVP_LensBoneXform(Fmatrix& out); // pip lens bone object-space skinning matrix for the SVP eyepiece
+	bool SVP_LensLocalBasis(Fmatrix& out); // pip bind-pose UV roll basis for canted/side-mounted scopes
 	bool SVP_LensBoneVisible(); // pip lens bone visibility for the eyepiece pick
 	bool SVP_GetLensDetection(SLensDetection& out); // pip forward the owning kinematics measured lens fit for the render-side diag
 	bool SVP_CaptureBoneSnapshot();
@@ -196,6 +200,7 @@ public:
 	{
 		Parent = 0;
 		ChildIDX = u16(-1);
+		svp_lens_local_basis.identity();
 	}
 
 	u16 GeometryChildIndex() const { return ChildIDX; }

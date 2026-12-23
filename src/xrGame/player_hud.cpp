@@ -1243,6 +1243,7 @@ bool player_hud::set_hands_visuals(LPCSTR right_visual, LPCSTR left_visual)
 		return false;
 	}
 
+	UnbindReferenceWeapon(); // it holds bones of the models deleted here (Bodycam v0.4.1)
 	if (m_model)
 	{
 		IRenderVisual* v = m_model->dcast_RenderVisual();
@@ -3891,7 +3892,7 @@ void player_hud::OnFrame()
 	}
     // Publish after every near-wall mode and attached-optic adjustment, not
     // from the earlier weapon-ray snapshot in finalize_hud_pose.
-    if(!g_svp_scope_effects)m_svp_effects_failed_request.reset();
+    if(!g_svp_scope_effects && !g_svp_scope_effects_outside_only)m_svp_effects_failed_request.reset();
     auto* weapon=m_attached_items[0]?smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item):nullptr;
     if(weapon)SvpScopeEffects::Publish(*weapon,m_svp_effects_failed_request);
     else svp_reference_optics_clear();

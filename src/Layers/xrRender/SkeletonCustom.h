@@ -313,8 +313,19 @@ public:
 	}
 #endif
 
+public:
+	static constexpr u32 MAX_GPU_WOUNDS = 64;
+
+	struct SGpuWound
+	{
+		Fvector4 pos_radius; // xyz = model bind-pose position, w = outer wound radius (meters)
+		Fvector4 dir_meta;   // xyz = model bind-pose outward impact direction, w = +time for blood, -time for non-blood
+	};
+
 protected:
 	SkeletonWMVec wallmarks;
+	xr_vector<SGpuWound> m_gpu_wounds;
+	u32 m_gpu_wound_cursor;
 	u32 wm_frame;
 	u32 CurrentFrame;
 	Fmatrix	Matrix_Prev[2]; // per viewport (main, SVP)
@@ -385,6 +396,11 @@ public:
     bool AddSoakingWallmarkImpl(const Fmatrix*,IWallMarkArray*,const Fvector&,const Fvector&,float,float,float,float,const BloodThermalStamp*);
     bool LL_AddSurfaceWallmark(const Fmatrix*, IWallMarkArray*, const Fvector&, const Fvector&, float, float) override;
     bool LL_AddSoakingWallmark(const Fmatrix*, IWallMarkArray*, const Fvector&, const Fvector&, float, float, float, float) override;
+	void AddGpuWound(const Fmatrix* parent, const Fvector3& start, const Fvector3& dir, float size, bool is_blood);
+	void ClearGpuWounds();
+	bool SupportsGpuWounds() const; // false when the loaded body shaders lack gpu_blood_wounds.h
+	IC bool HasGpuWounds() const { return !m_gpu_wounds.empty(); }
+	u32 CopyGpuWounds(SGpuWound* out_wounds, u32 max_count) const;
 	void CalculateWallmarks();
     u64 m_blood_mark_namespace=0; // unique visual lifetime; never inherited by pieces
 #ifdef USE_DX11

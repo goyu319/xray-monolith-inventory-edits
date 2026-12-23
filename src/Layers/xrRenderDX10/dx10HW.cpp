@@ -1207,10 +1207,34 @@ void CHW::OnAppActivate()
 		if (use_reshade)
             init_reshade();
     }
+
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+    extern int ps_r__smooth_motion_alttab_reset;
+    if (!m_resetInProgress && m_wasDeactivatedForAltTab)
+    {
+        m_wasDeactivatedForAltTab = false;
+        const ULONGLONG now = GetTickCount64();
+        const ULONGLONG awayMs = now - m_deactivatedAtMs;
+        const ULONGLONG sinceLastMs = now - m_lastResetCompletedMs;
+        if (ps_r__smooth_motion_alttab_reset && m_pSwapChain && awayMs >= 400 && sinceLastMs >= 3000)
+        {
+            Msg("[SmoothMotion] Alt-Tab return detected (away %llu ms) - scheduling Nuclear Reset.", awayMs);
+            RequestSwapChainNuclearReset(true);
+        }
+    }
+#endif
 }
 
 void CHW::OnAppDeactivate()
 {
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+    if (!m_resetInProgress)
+    {
+        m_wasDeactivatedForAltTab = true;
+        m_deactivatedAtMs = GetTickCount64();
+    }
+#endif
+
 #if defined(USE_DX11)
     BOOL is_windowed = m_ChainDescFullscreen.Windowed;
 #elif defined(USE_DX10)
@@ -1577,6 +1601,18 @@ static PresentRuntime DesiredPresentRuntime()
 
 void CHW::CreatePresentationBridge()
 {
+    const bool allowLocalD3d12 = r_amd_dlss5_allow_local_d3d12();
+    const bool allowUnsignedProxy = r_amd_dlss5_allow_unsigned_proxy();
+#if defined(USE_DX11)
+    if (ps_r_amd_dlss5_mode != 0)
+    {
+        const u32 effectiveOs = r_amd_dlss5_effective_os();
+        const char* osProfile = effectiveOs == 2 ? "Linux/Proton" : effectiveOs == 3 ? "Windows" : "off";
+        const char* source = ps_r_amd_dlss5_mode == 1 ? "auto-detected" : "explicit";
+        Msg("[DX12 bridge] AMD DLSS 5 OS profile: %s (%s); local_d3d12=%s, unsigned_proxy=%s.",
+            osProfile, source, allowLocalD3d12 ? "on" : "off", allowUnsignedProxy ? "on" : "off");
+    }
+#endif
     const PresentRuntime desired = DesiredPresentRuntime();
     const PresentRuntime order[]{desired, PresentRuntime::Streamline, PresentRuntime::Plain};
     for (unsigned i = 0; i < 3 && !m_presentBridge; ++i)
@@ -1587,7 +1623,8 @@ void CHW::CreatePresentationBridge()
         m_presentBridge = xr_new<D3D12PresentBridge>();
         bridgeDiagnostics = ps_r_fg_diagnostics != 0;
         const HRESULT R = m_presentBridge->Initialize(m_pFactory, m_pAdapter, pDevice, pContext, m_hWnd, m_ChainDesc,
-            Core.ParamsData.test(ECoreParams::dxgi_dbg), runtime, &BridgeLog, ps_r_fg_diagnostics != 0);
+            Core.ParamsData.test(ECoreParams::dxgi_dbg), runtime, &BridgeLog, ps_r_fg_diagnostics != 0,
+            allowLocalD3d12, allowUnsignedProxy);
         if (SUCCEEDED(R)) break;
         Msg("! [DX12 bridge] %s presentation unavailable at %s (0x%08X); trying the next runtime.",
             PresentRuntimeName(runtime), m_presentBridge->LastFailure(), unsigned(R));
@@ -1772,4 +1809,237 @@ void CHW::UpdateViews()
     secret_pBaseZB = pBaseZB;
 #endif
 }
+
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+static void RunDisplayPipelineReEnum()
+{
+    UINT32 pathCount = 0, modeCount = 0;
+    LONG err = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount);
+    if (err == ERROR_SUCCESS && pathCount > 0)
+    {
+        xr_vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+        xr_vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+        err = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr);
+        if (err == ERROR_SUCCESS)
+        {
+            const UINT32 flags =
+                SDC_APPLY |
+                SDC_USE_SUPPLIED_DISPLAY_CONFIG |
+                SDC_ALLOW_CHANGES |
+                SDC_FORCE_MODE_ENUMERATION;
+            err = SetDisplayConfig(pathCount, paths.data(), modeCount, modes.data(), flags);
+            if (err == ERROR_SUCCESS)
+            {
+                Msg("[SmoothMotion] Display pipeline re-enumeration OK.");
+                return;
+            }
+            Msg("! [SmoothMotion] SetDisplayConfig failed (err=%ld); falling back to CDS_RESET.", err);
+        }
+    }
+    ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, CDS_RESET, nullptr);
+}
+
+void CHW::RequestSwapChainNuclearReset(bool resetDisplay)
+{
+    InterlockedExchange(&m_pendingSwapChainReset, resetDisplay ? 2 : 1);
+}
+
+void CHW::ProcessPendingSwapChainReset()
+{
+    // Track foreground focus every frame so Borderless + rs_always_active (which skips
+    // seqAppDeactivate/seqAppActivate in CRenderDevice::OnWM_Activate) still detects Alt-Tab.
+    if (!m_resetInProgress && m_pSwapChain && m_hWnd)
+    {
+        const bool focused = (GetForegroundWindow() == m_hWnd) && !IsIconic(m_hWnd);
+        if (!focused)
+        {
+            if (!m_wasDeactivatedForAltTab)
+            {
+                m_wasDeactivatedForAltTab = true;
+                m_deactivatedAtMs = GetTickCount64();
+            }
+        }
+        else if (m_wasDeactivatedForAltTab)
+        {
+            m_wasDeactivatedForAltTab = false;
+            const ULONGLONG now = GetTickCount64();
+            const ULONGLONG awayMs = now - m_deactivatedAtMs;
+            const ULONGLONG sinceLastMs = now - m_lastResetCompletedMs;
+            extern int ps_r__smooth_motion_alttab_reset;
+            if (ps_r__smooth_motion_alttab_reset && awayMs >= 400 && sinceLastMs >= 3000)
+            {
+                Msg("[SmoothMotion] Focus return detected (away %llu ms) - scheduling Nuclear Reset.", awayMs);
+                RequestSwapChainNuclearReset(true);
+            }
+        }
+    }
+
+    if (!m_pendingSwapChainReset)
+        return;
+
+    const LONG mode = InterlockedExchange(&m_pendingSwapChainReset, 0);
+    if (mode == 0 || !m_pSwapChain || !pDevice || !pContext || !m_pFactory)
+        return;
+
+    m_resetInProgress = true;
+    const ULONGLONG t0 = GetTickCount64();
+    Msg("[SmoothMotion] Starting %s reset...", mode == 2 ? "Nuclear (SwapChain + Display)" : "Fast SwapChain");
+
+    // Save fullscreen state and exit exclusive fullscreen before releasing swapchain
+    BOOL wasFullscreen = FALSE;
+    IDXGIOutput* fsOutput = nullptr;
+    m_pSwapChain->GetFullscreenState(&wasFullscreen, &fsOutput);
+    if (wasFullscreen)
+        m_pSwapChain->SetFullscreenState(FALSE, nullptr);
+
+    if (use_reshade)
+        unregister_reshade();
+
+    // Unbind all render targets and release backbuffer RTV / DSV so swapchain refcount hits 0
+    RCache.set_RT(nullptr);
+    RCache.set_ZB(nullptr);
+    pContext->OMSetRenderTargets(0, nullptr, nullptr);
+
+    if (secret_pBaseRT && secret_pBaseRT != pBaseRT)
+        pBaseRT = secret_pBaseRT;
+    if (secret_pBaseZB && secret_pBaseZB != pBaseZB)
+        pBaseZB = secret_pBaseZB;
+    secret_pBaseRT = nullptr;
+    secret_pBaseZB = nullptr;
+
+    _RELEASE(pBaseZB);
+    _RELEASE(pBaseRT);
+
+    // Drain GPU before releasing swapchain
+    {
+        D3D11_QUERY_DESC qd = {};
+        qd.Query = D3D11_QUERY_EVENT;
+        ID3D11Query* idleQuery = nullptr;
+        if (SUCCEEDED(pDevice->CreateQuery(&qd, &idleQuery)) && idleQuery)
+        {
+            pContext->End(idleQuery);
+            pContext->Flush();
+            const ULONGLONG qStart = GetTickCount64();
+            BOOL done = FALSE;
+            while (pContext->GetData(idleQuery, &done, sizeof(done), 0) == S_FALSE)
+            {
+                if (GetTickCount64() - qStart > 500)
+                    break;
+                Sleep(1);
+            }
+            idleQuery->Release();
+        }
+        else
+        {
+            pContext->Flush();
+            Sleep(25);
+        }
+    }
+
+    // Preserve exact swapchain descriptor before destroying it
+    m_pSwapChain->GetDesc1(&m_ChainDesc);
+
+    const ULONG remRef = m_pSwapChain->Release();
+    m_pSwapChain = nullptr;
+    Msg("[SmoothMotion] SwapChain released (remaining refCount=%lu).", remRef);
+
+    if (mode == 2)
+    {
+        RunDisplayPipelineReEnum();
+        Sleep(120);
+    }
+    else
+    {
+        Sleep(180);
+    }
+
+    // Recreate a fresh IDXGISwapChain1 (windowed first, then restore fullscreen if needed)
+    DXGI_SWAP_CHAIN_FULLSCREEN_DESC fsDesc = m_ChainDescFullscreen;
+    fsDesc.Windowed = TRUE;
+
+    HRESULT hr = E_FAIL;
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        hr = m_pFactory->CreateSwapChainForHwnd(
+            pDevice,
+            m_hWnd,
+            &m_ChainDesc,
+            &fsDesc,
+            nullptr,
+            &m_pSwapChain);
+        if (SUCCEEDED(hr) && m_pSwapChain)
+            break;
+        Msg("! [SmoothMotion] CreateSwapChainForHwnd attempt %d failed (hr=0x%08X).", attempt + 1, (UINT)hr);
+        Sleep(200);
+    }
+    R_CHK(hr);
+
+    // Re-apply color space (HDR10 / SDR)
+    {
+        IDXGISwapChain3* swapchain3 = nullptr;
+        if (SUCCEEDED(m_pSwapChain->QueryInterface(&swapchain3)) && swapchain3)
+        {
+            if (ps_r4_hdr10_on)
+            {
+                UINT color_space_supported = 0;
+                if (SUCCEEDED(swapchain3->CheckColorSpaceSupport(
+                        DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &color_space_supported)) &&
+                    (color_space_supported & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
+                {
+                    swapchain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+                }
+                else
+                {
+                    swapchain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+                }
+            }
+            else
+            {
+                swapchain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+            }
+            swapchain3->Release();
+        }
+    }
+
+    // Re-apply maximum frame latency for Smooth Motion / Flip-Discard pacing
+    {
+        const UINT max_latency = ps_r__max_frame_latency > 0 ? (UINT)ps_r__max_frame_latency : 3u;
+        IDXGIDevice1* dxgi_device1 = nullptr;
+        if (SUCCEEDED(pDevice->QueryInterface(&dxgi_device1)) && dxgi_device1)
+        {
+            dxgi_device1->SetMaximumFrameLatency(max_latency);
+            dxgi_device1->Release();
+        }
+    }
+
+    if (wasFullscreen)
+        m_pSwapChain->SetFullscreenState(TRUE, fsOutput ? fsOutput : m_pOutput);
+
+    if (fsOutput)
+        fsOutput->Release();
+
+    UpdateViews();
+
+    if (use_reshade)
+        init_reshade();
+
+    if (IsWindow(m_hWnd))
+    {
+        if (IsIconic(m_hWnd))
+            ShowWindow(m_hWnd, SW_RESTORE);
+        SetForegroundWindow(m_hWnd);
+    }
+
+    m_wasDeactivatedForAltTab = false;
+    m_lastResetCompletedMs = GetTickCount64();
+    m_resetInProgress = false;
+
+    Msg("[SmoothMotion] %s reset completed in %llu ms (release refCount=%lu, %ux%u).",
+        mode == 2 ? "Nuclear" : "Fast",
+        m_lastResetCompletedMs - t0,
+        remRef,
+        m_ChainDesc.Width,
+        m_ChainDesc.Height);
+}
+#endif
 #endif

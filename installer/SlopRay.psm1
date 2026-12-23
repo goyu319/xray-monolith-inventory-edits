@@ -207,7 +207,7 @@ function Show-GammaInstall ($i) {
 }
 # Picks the install to work on, or throws with a message for the player.
 #   -GamePath   never second-guessed (a typo must not land in another install)
-#   -Ask        skip the search and ask for a folder (INSTALL - choose folder.bat)
+#   -Ask        skip the search and ask for a folder (F at the installer's folder question)
 #   -NoPrompt   never ask (-Yes): more than one install, or none, is an error
 function Select-GammaInstall ([string]$GamePath, [string]$From, [switch]$Ask, [switch]$NoPrompt) {
     if ($GamePath) {
@@ -218,7 +218,7 @@ function Select-GammaInstall ([string]$GamePath, [string]$From, [switch]$Ask, [s
     if (-not $Ask) {
         # the folder this runs from wins (the uninstaller in <game>\.slopray\tool, a pack unzipped into the game)
         $p = Get-NormPath $From
-        for ($n = 0; $n -lt 3 -and $p; $n++) {
+        for ($n = 0; $n -lt 4 -and $p; $n++) {
             $i = Resolve-GammaInstall $p
             if ($i) { return $i }
             $p = Get-ParentPath $p
@@ -455,6 +455,9 @@ function Install-OwnedFile ($ctx, [string]$Rel, [string]$Src, [switch]$PackMod, 
             $e = @{ baseline = 'present'; baselineHash = $cur; installedHash = $null }
             $ctx.Record.files[$Rel] = $e
             $old = "$dst.old"      # left by the pre-record installers: the real original
+            # players who installed by hand kept theirs as "name.old.db0"
+            $old2 = "$(Split-Path -Parent $dst)\$([IO.Path]::GetFileNameWithoutExtension($dst)).old$([IO.Path]::GetExtension($dst))"
+            if (-not (Test-Path -LiteralPath $old -PathType Leaf) -and (Test-Path -LiteralPath $old2 -PathType Leaf)) { $old = $old2 }
             $oldOk = (Test-Path -LiteralPath $old -PathType Leaf) -and -not $ctx.Cat.Contains((Get-Sha $old))
             if ($ctx.Cat.Contains($cur) -and $PackMod) {
                 $e.baseline = 'absent'; $e.baselineHash = $null
@@ -515,6 +518,39 @@ function Install-OwnedFile ($ctx, [string]$Rel, [string]$Src, [switch]$PackMod, 
     $e.installedHash = $new
     if ($Keep) { $e.keep = $true }
     return $action
+}
+
+# --- second copies of the engine archive ---------------------------------------
+# The game loads every *.db* / *.xdb* file under Anomaly\db in name order and the last one wins, so a renamed copy
+# (00_modded_exes_gamedata.old.db0, "... - Copy.db0") replaces the real archive with old files. The same goes for
+# any copy in MO2's overwrite folder. "x.db0.old" is not loaded and is not listed here.
+$EngineArchive = 'Anomaly\db\mods\00_modded_exes_gamedata.db0'
+function Get-StrayArchives ($ctx) {
+    $out = @()
+    foreach ($top in 'Anomaly\db', 'GAMMA\overwrite\db') {
+        $dir = Resolve-Rel $ctx $top
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object { $_.Extension -match '^\.x?db' } | Sort-Object FullName) {
+            $rel = Get-Rel $ctx $f.FullName
+            if ($rel -eq $EngineArchive) { continue }
+            $named = $f.Name -like '*modded_exes_gamedata*'
+            # renamed to something else, but its content is an archive one of our packs installed
+            $ours = -not $named -and $rel -like 'Anomaly\db\mods\*' -and $f.Name -ne '000_shader_placeholder.db0' -and
+                    $f.Length -lt 30MB -and $ctx.Cat.Contains((Get-Sha $f.FullName))
+            if ($named -or $ours) { $out += $rel }
+        }
+    }
+    return , $out
+}
+# Moves them to the recovery folder. Not to the backup: the uninstaller must never put one back.
+function Move-StrayArchives ($ctx, $rels) {
+    foreach ($rel in $rels) {
+        $p = Resolve-Rel $ctx $rel
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }      # taken over as the original meanwhile
+        Test-Hook $ctx
+        Move-Logged $ctx $p (Get-RecoveryPath $ctx $rel) 'recover' (Get-Sha $p)
+        $rel
+    }
 }
 
 # --- moving a file of yours out of the way ------------------------------------

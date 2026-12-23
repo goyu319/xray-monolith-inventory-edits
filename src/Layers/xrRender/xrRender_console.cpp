@@ -56,6 +56,46 @@ xr_token upscaler_sunshafts_token[] = {
     {"raw", UPSCALER_SUNSHAFTS_RAW}, {nullptr, 0}
 };
 int ps_r_dlss_hdr_input = 1;
+#if defined(USE_DX11)
+// 1 = allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs when a proxy/reimplementation is installed; needs vid_restart.
+int ps_r_dlss_allow_non_nvidia = 0;
+// 0=off, 1=auto (detect Wine/Proton), 2=linux, 3=windows; needs vid_restart.
+u32 ps_r_amd_dlss5_mode = 0;
+xr_token amd_dlss5_mode_token[] = {
+	{"off", 0},
+	{"auto", 1},
+	{"linux", 2},
+	{"windows", 3},
+	{nullptr, 0}
+};
+
+bool r_amd_dlss5_is_wine_proton()
+{
+	static const bool isWine = []() {
+		HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+		return ntdll != nullptr && GetProcAddress(ntdll, "wine_get_version") != nullptr;
+	}();
+	return isWine;
+}
+
+u32 r_amd_dlss5_effective_os()
+{
+	if (ps_r_amd_dlss5_mode == 1u)
+		return r_amd_dlss5_is_wine_proton() ? 2u : 3u;
+	if (ps_r_amd_dlss5_mode == 2u || ps_r_amd_dlss5_mode == 3u)
+		return ps_r_amd_dlss5_mode;
+	return 0u;
+}
+
+bool r_amd_dlss5_allow_non_nvidia()
+{
+	return ps_r_dlss_allow_non_nvidia != 0 || ps_r_amd_dlss5_mode != 0;
+}
+#endif
+#if defined(USE_DX11)
+// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
+int ps_r_upscaler_no_ads_reset = 1;
+#endif
 xr_token dlss_preset_token[] = {
     {"default", 0}, {"j", 10}, {"k", 11}, {"l", 12}, {"m", 13}, {nullptr, 0}
 };
@@ -208,6 +248,26 @@ u32 ps_r_smart_frame_cap = 0;
 static xr_token smart_frame_cap_token[] = {{"off", 0}, {"on", 1}, {nullptr, 0}};
 // DX12-only: AMD FSR through the bridge (FSR 4 on supported Radeon GPUs).
 static xr_token upscaler_token_dx12[] = {{"off", 0}, {"dlss", 1}, {"fsr3", 2}, {"fsr4", 3}, {nullptr, 0}};
+// Opt-in DX12/AMD proxy controls (all default 0 for zero regression).
+int ps_r_dlss_dx12 = 0;
+int ps_r_dx12_allow_local_dll = 0;
+int ps_r_upscaler_allow_unsigned_proxy = 0;
+#if defined(USE_DX11)
+bool r_amd_dlss5_use_dlss_dx12()
+{
+	return ps_r_dlss_dx12 != 0 || ps_r_amd_dlss5_mode != 0;
+}
+
+bool r_amd_dlss5_allow_unsigned_proxy()
+{
+	return ps_r_upscaler_allow_unsigned_proxy != 0 || ps_r_amd_dlss5_mode != 0;
+}
+
+bool r_amd_dlss5_allow_local_d3d12()
+{
+	return ps_r_dx12_allow_local_dll != 0 || r_amd_dlss5_effective_os() == 3u;
+}
+#endif
 #endif
 
 
@@ -720,6 +780,9 @@ int ps_r__tex_res_swap_mb         = 16; // most texture memory one frame's batch
 
 int ps_r__swapchain_buffers = 3;
 int ps_r__max_frame_latency = 3;
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+int ps_r__smooth_motion_alttab_reset = 0;
+#endif
 int ps_r__sun_minmax_lean = 1;
 int ps_r__dsgraph_sort_memo = 1;
 int ps_r__dx11_layout_memo = 1;
@@ -773,6 +836,23 @@ float ps_r_blood_decal_model_max_size = PainterBloodModelSize::DefaultLimit;
 int ps_r_blood_bake_memory = 256;
 // MiB for one body's (and its pieces') blood texture; at the cap the body's own oldest stains make room.
 int ps_r_blood_bake_body_memory = 8;
+
+// New Blood Decal Engine (GPU bind-pose wound buffer and shotgun flesh-impact burst throttling)
+int ps_r__gpu_blood_decals = 0; // GOYU: off, Painter draws the blood (upstream default 1)
+int ps_r__gpu_blood_max_wounds_enable = 1;
+int ps_r__gpu_blood_max_wounds = 64;
+int ps_r__gpu_blood_intensity_enable = 1;
+float ps_r__gpu_blood_intensity = 0.6f;
+int ps_r__gpu_blood_size_enable = 1;
+float ps_r__gpu_blood_size_scale = 0.2f;
+int ps_r__blood_particle_throttle = 1;
+int ps_r__blood_particle_cooldown_ms = 60;
+int ps_r__gpu_blood_style = 0; // 0 = Realistic/Tactical, 1 = Visceral/Heavy Gore
+float ps_r__gpu_blood_drip = 2.0f;
+float ps_r__gpu_blood_depth = 2.0f;
+float ps_r__gpu_blood_soak = 2.0f;
+float ps_r__gpu_blood_redness = 0.55f;
+float ps_r__gpu_blood_hole_size = 0.5f;
 
 int opt_static = 2;
 int opt_dynamic = 2;
@@ -2231,6 +2311,43 @@ public:
 };
 #endif
 //-----------------------------------------------------------------------
+class CCC_SmoothMotionReset : public IConsole_Command
+{
+public:
+	CCC_SmoothMotionReset(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+
+	virtual void Execute(LPCSTR args)
+	{
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+		const bool fastOnly = (args && atoi(args) == 1);
+		HW.RequestSwapChainNuclearReset(!fastOnly);
+		Msg("[SmoothMotion] Scheduled %s reset.", fastOnly ? "fast SwapChain" : "Nuclear (SwapChain + Display)");
+#else
+		Msg("[SmoothMotion] Nuclear Reset is DX11-only (inactive in DX12).");
+#endif
+	}
+};
+
+class CCC_BoolInt : public CCC_Integer
+{
+public:
+	CCC_BoolInt(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 1) {}
+	virtual void Execute(LPCSTR args) override
+	{
+		if (args && (_stricmp(args, "on") == 0 || _stricmp(args, "true") == 0))
+		{
+			*value = 1;
+			return;
+		}
+		if (args && (_stricmp(args, "off") == 0 || _stricmp(args, "false") == 0))
+		{
+			*value = 0;
+			return;
+		}
+		CCC_Integer::Execute(args);
+	}
+};
+
 void xrRender_initconsole()
 {
 #ifdef USE_DX11
@@ -2373,6 +2490,21 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r__blood_decal_model_max_size", &ps_r_blood_decal_model_max_size, PainterBloodModelSize::MinimumSetting, PainterBloodModelSize::MaximumSetting);
 	CMD4(CCC_Integer, "r__blood_bake_memory", &ps_r_blood_bake_memory, 32, 2048);
 	CMD4(CCC_Integer, "r__blood_bake_body_memory", &ps_r_blood_bake_body_memory, 1, 64);
+	CMD2(CCC_BoolInt, "r__gpu_blood_decals", &ps_r__gpu_blood_decals);
+	CMD2(CCC_BoolInt, "r__gpu_blood_max_wounds_enable", &ps_r__gpu_blood_max_wounds_enable);
+	CMD4(CCC_Integer, "r__gpu_blood_max_wounds", &ps_r__gpu_blood_max_wounds, 1, 64);
+	CMD2(CCC_BoolInt, "r__gpu_blood_intensity_enable", &ps_r__gpu_blood_intensity_enable);
+	CMD4(CCC_Float, "r__gpu_blood_intensity", &ps_r__gpu_blood_intensity, 0.1f, 2.5f);
+	CMD2(CCC_BoolInt, "r__gpu_blood_size_enable", &ps_r__gpu_blood_size_enable);
+	CMD4(CCC_Float, "r__gpu_blood_size_scale", &ps_r__gpu_blood_size_scale, 0.20f, 4.0f);
+	CMD2(CCC_BoolInt, "r__blood_particle_throttle", &ps_r__blood_particle_throttle);
+	CMD4(CCC_Integer, "r__blood_particle_cooldown_ms", &ps_r__blood_particle_cooldown_ms, 0, 500);
+	CMD4(CCC_Integer, "r__gpu_blood_style", &ps_r__gpu_blood_style, 0, 1);
+	CMD4(CCC_Float, "r__gpu_blood_drip", &ps_r__gpu_blood_drip, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r__gpu_blood_depth", &ps_r__gpu_blood_depth, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r__gpu_blood_soak", &ps_r__gpu_blood_soak, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r__gpu_blood_redness", &ps_r__gpu_blood_redness, 0.35f, 2.5f);
+	CMD4(CCC_Float, "r__gpu_blood_hole_size", &ps_r__gpu_blood_hole_size, 0.25f, 3.5f);
 
 	// R1
 	CMD4(CCC_Float, "r1_ssa_lod_a", &ps_r1_ssaLOD_A, 16, 96);
@@ -2597,6 +2729,12 @@ void xrRender_initconsole()
     CMD4(CCC_Integer, "r_fg_dlss_frames_max", &ps_r_fg_dlss_frames_max, 0, 5);
     CMD4(CCC_Integer, "r_fg_queue_frames", &ps_r_fg_queue_frames, 0, 3);
     CMD3(CCC_Token, "r_smart_frame_cap", &ps_r_smart_frame_cap, smart_frame_cap_token);
+    // Run DLSS SR on D3D12PresentBridge (NVSDK_NGX_D3D12_*) instead of DX11 NGX; needs vid_restart.
+    CMD4(CCC_Integer, "r_dlss_dx12", &ps_r_dlss_dx12, 0, 1);
+    // Allow loading a local <exe_dir>\d3d12.dll proxy before System32; needs vid_restart.
+    CMD4(CCC_Integer, "r_dx12_allow_local_dll", &ps_r_dx12_allow_local_dll, 0, 1);
+    // Warn instead of hard-rejecting unsigned amd_fidelityfx_loader_dx12.dll / sl.interposer.dll proxies.
+    CMD4(CCC_Integer, "r_upscaler_allow_unsigned_proxy", &ps_r_upscaler_allow_unsigned_proxy, 0, 1);
 #endif
 	CMD3(CCC_Token, "r_fsr3_quality", &ps_r_fsr3_quality, fsr3_quality_token);
 	CMD3(CCC_Token, "r_dlss_preset", &ps_r_dlss_preset, dlss_preset_token);
@@ -2612,6 +2750,12 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r_upscaler_scope_after", &ps_r_upscaler_scope_after, 0, 1);
 	// Linear HDR input for DLSS, with a reversible curve around it; needs vid_restart
 	CMD4(CCC_Integer, "r_dlss_hdr_input", &ps_r_dlss_hdr_input, 0, 1);
+	// Allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs when a proxy/reimplementation is installed; needs vid_restart
+	CMD4(CCC_Integer, "r_dlss_allow_non_nvidia", &ps_r_dlss_allow_non_nvidia, 0, 1);
+	// OS-aware AMD DLSS5 spoofing mode: off, auto (detect Wine/Proton), linux, windows; needs vid_restart
+	CMD3(CCC_Token, "r_amd_dlss5_mode", &ps_r_amd_dlss5_mode, amd_dlss5_mode_token);
+	// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable)
+	CMD4(CCC_Integer, "r_upscaler_no_ads_reset", &ps_r_upscaler_no_ads_reset, 0, 1);
 	// 1 = upscaler input (render resolution, stretched), 2 = motion vectors
 	CMD4(CCC_UnsavedInteger, "r_upscaler_debug", &ps_r_upscaler_debug, 0, 2);
 	// With the post chain after the upscaler: sunshafts before it (upscaled), or after it with the
@@ -2937,6 +3081,10 @@ void xrRender_initconsole()
 	CMD1(CCC_TexResDump, "tex_res_dump");
 	CMD4(CCC_Integer, "r__swapchain_buffers", &ps_r__swapchain_buffers, 2, 3);
 	CMD4(CCC_Integer, "r__max_frame_latency", &ps_r__max_frame_latency, 0, 4);
+#if defined(USE_DX11) && !defined(XR_DX12_BRIDGE)
+	CMD4(CCC_Integer, "r__smooth_motion_alttab_reset", &ps_r__smooth_motion_alttab_reset, 0, 1);
+#endif
+	CMD1(CCC_SmoothMotionReset, "r__smooth_motion_reset");
 	CMD4(CCC_Integer, "r__sun_minmax_lean", &ps_r__sun_minmax_lean, 0, 1);
 	CMD4(CCC_Integer, "r__dsgraph_sort_memo", &ps_r__dsgraph_sort_memo, 0, 1);
 	CMD4(CCC_Integer, "r__dx11_layout_memo", &ps_r__dx11_layout_memo, 0, 1);

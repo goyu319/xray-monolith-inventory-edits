@@ -12,8 +12,7 @@
 #include "rt_lzo1x.h"
 #include "PainterDecalReadAhead.h"
 #include <sys\stat.h>
-#define _SILENCE_EXPERIMENTAL_FILESYSTEM_DEPRECATION_WARNING
-#include <experimental\filesystem>
+#include <filesystem>
 #pragma warning(default:4995)
 
 #include "FS_internal.h"
@@ -39,7 +38,7 @@ CLocatorAPI* xr_FS = NULL;
 # define FSLTX "fsgame.ltx"
 #endif
 
-std::experimental::filesystem::path fsRoot;
+std::filesystem::path fsRoot;
 
 struct _open_file
 {
@@ -689,7 +688,22 @@ void CLocatorAPI::ProcessOne(LPCSTR path, const _finddata_t& entry)
 	else
 	{
 		if (strext(N) && (0 == strncmp(strext(N), ".db", 3) || 0 == strncmp(strext(N), ".xdb", 4)))
+		{
+			// A renamed copy ("00_modded_exes_gamedata.old.db0") sorts after the engine's own archive and would win:
+			// old shaders and scripts under a new exe. Skipped only while the real one is in the same folder.
+			static const char engine_archive[] = "00_modded_exes_gamedata.db0";
+			if (strstr(N + xr_strlen(path), "modded_exes_gamedata") && 0 != _stricmp(entry.name, engine_archive))
+			{
+				string_path real;
+				strconcat(sizeof(real), real, path, engine_archive);
+				if (0 == _access(real, 0))
+				{
+					Msg("! old copy of the engine archive ignored, move it out of the db folder: %s", N);
+					return;
+				}
+			}
 			ProcessArchive(N);
+		}
 		else
 			Register(N, 0xffffffff, 0, 0, entry.size, entry.size, (u32)entry.time_write);
 	}
@@ -804,18 +818,18 @@ static void searchForFsltx(const char* fs_name, string_path& fsltxPath)
 	}
 
 	//try in working dir
-	if (std::experimental::filesystem::exists(realFsltxName))
+	if (std::filesystem::exists(realFsltxName))
 	{
 		xr_strcpy(fsltxPath, realFsltxName);
 		return;
 	}
 
-	auto tryPathFunc = [realFsltxName](std::experimental::filesystem::path possibleLocationFsltx,
+	auto tryPathFunc = [realFsltxName](std::filesystem::path possibleLocationFsltx,
 	                                   string_path& fsltxPath) -> bool
 	{
 		possibleLocationFsltx.append(realFsltxName);
 
-		if (std::experimental::filesystem::exists(possibleLocationFsltx))
+		if (std::filesystem::exists(possibleLocationFsltx))
 		{
 			xr_strcpy(fsltxPath, possibleLocationFsltx.generic_string().c_str());
 			return true;
@@ -830,7 +844,7 @@ static void searchForFsltx(const char* fs_name, string_path& fsltxPath)
 	if (tryPathFunc(Core.ApplicationPath, fsltxPath)) return;
 
 	//parent directory again
-	std::experimental::filesystem::path test_path;
+	std::filesystem::path test_path;
 	test_path.assign(Core.ApplicationPath);
 	test_path.append("../");
 
@@ -846,7 +860,7 @@ IReader* CLocatorAPI::setup_fs_ltx(LPCSTR fs_name)
 	              make_string("Cannot find fsltx file: \"%s\"\nCheck your working directory", fs_name));
 	xr_strlwr(fs_path);
 	fsRoot = fs_path;
-	fsRoot = std::experimental::filesystem::absolute(fsRoot);
+	fsRoot = std::filesystem::absolute(fsRoot);
 	fsRoot = fsRoot.parent_path();
 
 	Msg("using fs-ltx %s", fs_path);

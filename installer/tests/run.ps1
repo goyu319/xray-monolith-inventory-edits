@@ -7,7 +7,7 @@
 param([string]$Only, [switch]$Keep)
 $ErrorActionPreference = 'Stop'
 $src  = Split-Path -Parent $PSScriptRoot
-$base = "$env:TEMP\sr_tests_$(Get-Date -Format 'HHmmss')"
+$base = "$env:TEMP\sr_tests_$(Get-Date -Format 'HHmmss')_$PID"
 $weird = "S.T.A.L.K.E.R. GAMMA (" + [char]0xFC + " & !) [x] 100%"
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -51,9 +51,6 @@ function New-Pack ($dir) {
     W "$dir\STEP 6 - OptiScaler\README.md" 'readme'
     W "$dir\STEP 6 - OptiScaler\OptiScaler\libxess.dll" 'xess'
     W "$dir\STEP 6 - OptiScaler\nvngx_dlssnr.dll" 'dlss 5 model'
-    # another F5 version: only the files that differ, in "STEP 6\F5 <version>"
-    W "$dir\STEP 6 - OptiScaler\F5 0.1.38\dxgi.dll" 'optiscaler 0138'
-    W "$dir\STEP 6 - OptiScaler\F5 0.1.38\OptiScaler.ini" "[DlssNr]`r`nEnabled=false`r`n[FrameGen]`r`nFGOutput=auto`r`n"
     New-Zip "$dir\STEP 2 - MO2 mods\1 - Test Patch.zip" @{ 'gamedata\configs\a.ltx' = 'patch a'; 'meta.ini' = "[General]`r`nversion=1`r`n" }
     New-Zip "$dir\STEP 2 - MO2 mods\3 - Test Compat (0.721).zip" @{ 'gamedata\shaders\r3\x.ps' = 'compat 0.721' }
     New-Zip "$dir\STEP 3 - Optional\Add-on - stock Atmospherics (no RC7).zip" @{ 'gamedata\shaders\r3\ssfx.h' = 'stock atmos' }
@@ -681,34 +678,52 @@ $scenarios['S35_preflight_warnings'] = {
     Check ((T "$r\Anomaly\bin\ReShade.ini") -eq 'reshade ini' -and (Test-Path -LiteralPath "$r\Anomaly\bin\reshade-shaders")) "ReShade files left where they are"
 }
 
-$scenarios['S36_optiscaler_version'] = {
-    # OptiScaler F5 0.1.35 (default, in STEP 6) or 0.1.38 (overlay "STEP 6\F5 0.1.38"), per .bat
-    $s = New-Scenario 'S36_optiscaler_version'
-    $bin = "$($s.Root)\Anomaly\bin"
+$scenarios['S36_optiscaler_and_gpu_choice'] = {
+    # one OptiScaler version in STEP 6; Standard / DLSS 5 / AMD .bat
+    $s = New-Scenario 'S36_optiscaler_and_gpu_choice'
+    $bin = "$($s.Root)\Anomaly\bin"; $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $amd = 'AMD Radeon RX 9070 XT'
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', $amd, '-Dlss5')
+    Check ($c -eq 1 -and $script:lastOut -match 'DLSS 5 needs an NVIDIA RTX card' -and -not (Test-Path -LiteralPath "$($s.Root)\.slopray")) "DLSS 5 on an AMD card: clear stop, nothing written (got $c)"
+    $c = Install $s @('-Dlss5')
+    Check ($c -eq 0 -and (T "$bin\OptiScaler.ini") -match '(?m)^Enabled=true' -and (Test-Path -LiteralPath "$bin\nvngx_dlssnr.dll")) "DLSS 5 on RTX: model placed, switched on (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($script:lastOut -match 'OptiScaler F5 0\.1\.38' -and $script:lastOut -notmatch 'ReShade') "the run says which version, no ReShade warning"
+    W "$($s.Pack)\STEP 6 - OptiScaler\dxgi.dll" 'optiscaler newer'
     $c = Install $s
-    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll') "default = 0.1.35 (got $c)"; Show-OnFail ($c -eq 0)
-    Check ($script:lastOut -notmatch 'ReShade') "no ReShade warning without ReShade files"
-    Check (-not (Test-Path -LiteralPath "$bin\F5 0.1.38")) "the version folder itself is not copied into bin"
-    $c = Install $s @('-OptiScaler', '0.1.38')
-    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler 0138') "re-run with 0.1.38 swaps dxgi.dll (got $c)"; Show-OnFail ($c -eq 0)
-    Check ((T "$bin\OptiScaler.ini") -match 'FGOutput=auto') "0.1.38's own ini placed"
-    Check ((T "$bin\OptiScaler\libxess.dll") -eq 'xess') "files 0.1.38 does not change stay the shared ones"
-    Check ($script:lastOut -match 'OptiScaler F5 0\.1\.38') "the run says which version"
-    $c = Install $s @('-Dlss5', '-OptiScaler', '0.1.38')
-    $ini = T "$bin\OptiScaler.ini"
-    Check ($c -eq 0 -and $ini -match 'FGOutput=auto' -and $ini -match '(?m)^Enabled=true') "DLSS 5 on 0.1.38: its ini with DLSS 5 switched on (got $c)"; Show-OnFail ($c -eq 0)
-    Check (Test-Path -LiteralPath "$bin\nvngx_dlssnr.dll") "DLSS 5 model placed"
-    $c = Install $s
-    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler dll') "back to 0.1.35 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ($c -eq 0 -and (T "$bin\dxgi.dll") -eq 'optiscaler newer') "a pack with another version swaps it (got $c)"; Show-OnFail ($c -eq 0)
     Check (-not (Get-ChildItem -LiteralPath "$($s.Root)\.slopray\recovery" -Recurse -Filter 'dxgi.dll' -ErrorAction SilentlyContinue)) "swapping never treats our own dxgi.dll as yours"
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', $amd, '-Amd')
+    Check ($c -eq 0 -and $script:lastOut -match 'from an earlier install is still') "OptiScaler left from before is named (got $c)"; Show-OnFail ($c -eq 0)
     $c = Uninstall $s
     Check (-not (Test-Path -LiteralPath "$bin\dxgi.dll")) "uninstall removes OptiScaler (got $c)"
-    # a pack without the 0.1.38 folder: stop before changing anything
-    $s = New-Scenario 'S36b_optiscaler_version_missing'
-    Remove-Item -LiteralPath "$($s.Pack)\STEP 6 - OptiScaler\F5 0.1.38" -Recurse -Force      # test fixture only
-    $c = Install $s @('-OptiScaler', '0.1.38')
-    Check ($c -eq 1 -and $script:lastOut -match 'OptiScaler 0\.1\.38 is not in this pack') "missing version: clear stop (got $c)"; Show-OnFail ($c -eq 1)
-    Check (-not (Test-Path -LiteralPath "$($s.Root)\.slopray")) "nothing written"
+    foreach ($g in $amd, 'AMD Radeon(TM) Graphics / NVIDIA GeForce RTX 3060') {
+        $s = New-Scenario "S36_amd_$($g.Length)"
+        $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', $g, '-Amd')
+        $l = T "$($s.Root)\Anomaly\appdata\user.ltx"
+        Check ($c -eq 0 -and $l -match '(?m)^r_upscaler fsr3' -and $l -match '(?m)^r_frame_generation off') "AMD installer: FSR, exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check (-not (Test-Path -LiteralPath "$($s.Root)\Anomaly\bin\dxgi.dll")) "AMD installer: no OptiScaler"
+        Check (($script:lastOut -match 'has an NVIDIA RTX card') -eq ($g -match 'RTX')) "RTX card in the PC is mentioned only when there is one"
+    }
+}
+
+# the pack's real layout: scripts in "Installer files", .bat files beside the STEP folders
+$scenarios['S91_installer_files_folder'] = {
+    $s = New-Scenario 'S91_installer_files_folder'
+    $pre = Snap $s.Root; $if = "$($s.Pack)\Installer files"
+    [void][IO.Directory]::CreateDirectory($if)
+    foreach ($f in 'install.ps1', 'uninstall.ps1', 'cleanup_backups.ps1', 'SlopRay.psm1', 'catalogue.json', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') { Move-Item -LiteralPath "$($s.Pack)\$f" "$if\$f" }
+    W "$if\pack-manifest.json" ('{"files":{"STEP 6 - OptiScaler/dxgi.dll":"' + (Sha "$($s.Pack)\STEP 6 - OptiScaler\dxgi.dll") + '"}}')
+    $c = Run "$if\install.ps1" $s.Root $gpu
+    Check ($c -eq 0 -and $script:lastOut -match 'Pack check: every file') "installs, manifest read (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($f in 'SlopRay.psm1', 'uninstall.ps1', 'cleanup_backups.ps1', 'catalogue.json', 'UNINSTALL - Slop-Ray Engine.bat', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') {
+        Check (Test-Path -LiteralPath "$($s.Root)\.slopray\tool\$f") "$f copied for the uninstaller"
+    }
+    Check ((Test-Path -LiteralPath "$($s.Root)\UNINSTALL - Slop-Ray Engine.bat") -and (Test-Path -LiteralPath "$($s.Root)\CLEAN UP BACKUPS - Slop-Ray Engine.bat")) "both .bat files in the GAMMA folder"
+    $c = Run "$if\uninstall.ps1" $s.Root
+    Check ($c -eq 0) "uninstall from the pack (got $c)"; Show-OnFail ($c -eq 0)
+    Assert-BackToOriginal $pre $s.Root "everything back"
+    foreach ($b in Get-ChildItem -LiteralPath $src -Filter 'INSTALL - *.bat') { Check ((T $b.FullName) -match 'Installer files\\install\.ps1') "$($b.Name) starts the script in Installer files" }
+    Check (@(Get-ChildItem -LiteralPath $src -Filter 'INSTALL - *.bat').Count -eq 3) "three installers"
 }
 
 $scenarios['S17_game_on_drive_root'] = {
@@ -1508,9 +1523,9 @@ $scenarios['S59_glossy_12_no_flat_shader'] = {
 
 # --- PiP scope defaults (v0.7.3): Walter's tested PiP settings, written once like the other video keys ---
 $pipWant = [ordered]@{
-    'r__svpscope' = '2'; 'r__svp_supersample' = '1.51'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
+    'r__svpscope' = '2'; 'r__svp_supersample' = '1.2'; 'r__svp_scope_res' = 'performance'; 'r__svp_sharpen' = '0.5'
     'r__svp_bloom' = '0'; 'r__svp_cull_ssa' = '0.'; 'r__svp_lens_shooter' = '0'; 'r__svp_lod' = '0.'
-    'r__svp_near_blur' = '0.'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
+    'r__svp_near_blur' = '0.02'; 'r__svp_roll_stabilize' = '1'; 'r__svp_skip_motionblur' = '1'; 'r__svp_skip_ssr' = '0'
     'r__svp_skip_volumetric' = '1'; 'r__svp_twilight' = '0.'; 'r__svp_lens_after_upscale' = '0'; 'r__svp_wpn_dof' = '0'
 }
 $scenarios['S60_pip_defaults_once'] = {
@@ -1620,47 +1635,82 @@ $scenarios['S62_zoomfix_broken_3dss'] = {
     $c = Uninstall $s
 }
 
-# --- Bodycam GAMMA Patch 2.1.1 options + RE:DONE South chair fix (v0.7.7) --------------
-# Each patch option add-on is ticked only when GAMMA's mod (by folder name) is ticked. Oleh's footstep
-# option needs Oleh's own sound utils winning, not Dark Signal's. The chair fix only while the RE:DONE
-# South script MO2 uses is the broken v3.0 one.
-$optFdda = 'Add-on - Patch FDDA Redone'; $optArt = 'Add-on - Patch Artefacts Reinvention'; $optOleh = 'Add-on - Patch Oleh MovementSFX'
+# --- Patched copies of other mods' files + RE:DONE South chair fix (v0.7.7, combined in v0.8.0) ------
+# Five add-ons hold 10 of the Bodycam GAMMA Patch 2.1.1 options. A file is used only while MO2 uses the original it was
+# made from. The other 7 options are gone. The chair fix only while the RE:DONE South script MO2 uses is the broken v3.0.
+$optPerf = 'Add-on - Script Performance'; $optHand = 'Add-on - Hand Animations'; $optSprint = 'Add-on - Sprint'
+$optLand = 'Add-on - Landing and Aiming'; $optSss = 'Add-on - SSS 23 Scope Focus'
 $chairAddon = 'Add-on - REDONE South chair fix'
 $chairRel = 'gamedata\scripts\redone_add_objects_file_MAR.script'
-function Add-PatchOptZips ($s) {
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$optFdda.zip" @{ 'gamedata\scripts\lam2.script' = 'patched lam2' }
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$optArt.zip" @{ 'gamedata\scripts\perk_based_artefacts.script' = 'patched pba' }
-    New-Zip "$($s.Pack)\STEP 3 - Optional\$optOleh.zip" @{ 'gamedata\scripts\footstep_sounds.script' = 'patched steps' }
+$optFiles = [ordered]@{
+    $optPerf   = 'scripts\guards_spawner.script', 'scripts\markers.script', 'scripts\markers_utils.script', 'scripts\perk_based_artefacts.script'
+    $optHand   = 'scripts\lam2.script', 'scripts\z_beefs_nvgs.script', 'scripts\actor_effects.script'
+    $optSprint = @('scripts\lower_weapon_sprint.script')
+    $optLand   = 'scripts\liz_inertia_expanded.script', 'scripts\liz_inertia_expanded_mcm.script', 'scripts\camera_reanim_project.script'
+    $optSss    = @('shaders\r3\depth_of_field.ps')
+}
+function Sha-Of ($text) { -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) }
+# The five add-ons; in this pack's installer the first known original of each file becomes "original <rel>", and
+# "older <rel>" is a second one for the camera script, with its own copy under versions\.
+function Add-PatchZips ($s) {
+    $f = "$($s.Pack)\install.ps1"; $t = T $f
+    foreach ($k in $optFiles.Keys) {
+        $h = @{}
+        foreach ($rel in $optFiles[$k]) {
+            $h["gamedata\$rel"] = "patched $rel"
+            $re = "('$([regex]::Escape($rel))' += @\()'[0-9a-f]+'"
+            Check ([regex]::Matches($t, $re).Count -eq 1) "$rel`: listed once with its originals"
+            $list = "'$(Sha-Of "original $rel`n")'"
+            if ($rel -like '*camera_reanim*') {
+                $old = Sha-Of "older $rel`n"; $list += ", '$old'"
+                $h["versions\$($old.Substring(0, 16))\gamedata\$rel"] = "patched older $rel"
+            }
+            if ($rel -like '*markers*') { $list = "'$((Sha-Of "original $rel`r`n").Substring(0, 16))'" }     # listed by the plain file's hash
+            $t = $t -replace $re, "`$1$list"
+        }
+        New-Zip "$($s.Pack)\STEP 3 - Optional\$k.zip" $h
+    }
+    W $f $t
     New-Zip "$($s.Pack)\STEP 3 - Optional\$chairAddon.zip" @{ $chairRel = 'fixed chair'; 'gamedata\scripts\marsh_school_chair_packet.script' = 'packet' }
 }
+function Add-Originals ($s, $mod, $rels, $word = 'original') {
+    foreach ($rel in $rels) { W "$($s.Root)\GAMMA\mods\$mod\gamedata\$rel" "$word $rel`r`n" }
+    if ((ML $s) -notcontains "+$mod") { Add-ModLine $s "+$mod" }
+}
 
-$scenarios['S63_patch_options_by_mod_name'] = {
-    $s = New-Scenario 'S63_patch_options_by_mod_name'
-    Add-PatchOptZips $s
+$scenarios['S63_patch_addons_fit'] = {
+    $s = New-Scenario 'S63_patch_addons_fit'
+    New-Sss24Setup $s
+    Add-PatchZips $s
     $r = $s.Root
-    # FDDA ticked; Demonized's Perk-Based Artefacts ships the same script name as Artefacts Reinvention
-    W "$r\GAMMA\mods\447- FDDA Redone - lizzardman\gamedata\scripts\lam2.script" 'fdda'
-    Add-ModLine $s '+447- FDDA Redone - lizzardman'
-    W "$r\GAMMA\mods\52- Perk-Based Artefacts - Demonized\gamedata\scripts\perk_based_artefacts.script" 'pba'
-    Add-ModLine $s '+52- Perk-Based Artefacts - Demonized'
-    W "$r\GAMMA\mods\G.A.M.M.A. Artefacts Reinvention\gamedata\scripts\perk_based_artefacts.script" 'reinvention'
-    Add-ModLine $s '-G.A.M.M.A. Artefacts Reinvention'
-    # Oleh ticked, but Dark Signal's oleh_sound_utils (no get_outfit_params) wins
-    W "$r\GAMMA\mods\Oleh's Extended MovementSFX\gamedata\scripts\oleh_sound_utils.script" 'function get_outfit_params() end'
-    W "$r\GAMMA\mods\xx-Dark Signal v5 - Shrike\gamedata\scripts\oleh_sound_utils.script" 'function other() end'
-    Add-ModLine $s "+Oleh's Extended MovementSFX"
-    Add-ModLine $s '+xx-Dark Signal v5 - Shrike'
+    Add-Originals $s 'my guards' @('scripts\guards_spawner.script')
+    Add-Originals $s 'compass' @('scripts\markers.script', 'scripts\markers_utils.script')
+    # Demonized's Perk-Based Artefacts ships the same script name as Artefacts Reinvention (which is off)
+    Add-Originals $s '52- Perk-Based Artefacts - Demonized' @('scripts\perk_based_artefacts.script') 'demonized'
+    # Beef's NVG without FDDA Redone: its own script must stay (the patched one calls FDDA's lam2)
+    Add-Originals $s "189- Beef's NVG - theRealBeef" @('scripts\z_beefs_nvgs.script') 'beef'
+    Add-Originals $s '3D PDA' @('scripts\actor_effects.script')
+    Add-Originals $s 'inertia' @('scripts\liz_inertia_expanded.script', 'scripts\liz_inertia_expanded_mcm.script')
+    Add-Originals $s 'camera' @('scripts\camera_reanim_project.script') 'older'
+    Add-Originals $s '190- Screen Space Shaders 24 - Ascii1457' @('shaders\r3\depth_of_field.ps')
     # the player's own install of the patch (FOMOD name) must not count, and is unticked as a conflict
     W "$r\GAMMA\mods\Bodycam GAMMA Patch\gamedata\scripts\perk_based_artefacts.script" 'their patch'
     Add-ModLine $s '+Bodycam GAMMA Patch'
     $pre = Snap $r
     $c = Install $s
     Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
-    $ml = ML $s
-    Check ($ml -contains "+$optFdda") "FDDA option ticked"
-    Check ($ml -notcontains "+$optArt") "Artefacts option not ticked (Reinvention is off; same file name in Demonized's mod)"
-    Check ($ml -notcontains "+$optOleh") "Oleh option not ticked while Dark Signal's sound utils win"
-    Check ($script:lastOut -match 'replaces Oleh') "says why Oleh's option was skipped"
+    $ml = ML $s; $m = "$r\GAMMA\mods"
+    Check ($ml -contains "+$optPerf") "performance add-on ticked"
+    foreach ($n in 'guards_spawner', 'markers', 'markers_utils') { Check ((T "$m\$optPerf\gamedata\scripts\$n.script") -eq "patched scripts\$n.script") "$n`: patched" }
+    Check (-not (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\perk_based_artefacts.script")) "another mod's perk_based_artefacts is left alone"
+    Check (Test-Path -LiteralPath "$m\$optHand\gamedata\scripts\actor_effects.script") "3D PDA patched"
+    Check (-not (Test-Path -LiteralPath "$m\$optHand\gamedata\scripts\z_beefs_nvgs.script")) "NVG script not patched without FDDA Redone"
+    Check (-not (Test-Path -LiteralPath "$m\$optHand\gamedata\scripts\lam2.script")) "FDDA's script not added without FDDA Redone"
+    Check ((T "$m\$optLand\gamedata\scripts\camera_reanim_project.script") -eq 'patched older scripts\camera_reanim_project.script') "older camera script gets its own copy"
+    Check (-not (Test-Path -LiteralPath "$m\$optLand\versions")) "no versions folder left in the mod"
+    Check ($ml -notcontains "+$optSprint") "sprint add-on not ticked without that mod"
+    Check ($ml -notcontains "+$optSss" -and $script:lastOut -match 'only for Screen Space Shaders 23') "SSS 23 add-on not ticked on SSS 24"
+    Check ([array]::IndexOf($ml, "+$optLand") -lt [array]::IndexOf($ml, '+camera')) "above the mods they patch"
     Check ($ml -contains '-Bodycam GAMMA Patch') "player's own patch install unticked"
     Check ($ml -notcontains "+$chairAddon") "chair fix not ticked without RE:DONE South"
     $c = Uninstall $s
@@ -1668,9 +1718,69 @@ $scenarios['S63_patch_options_by_mod_name'] = {
     Assert-BackToOriginal $pre $r "tree back to original after uninstall"
 }
 
+# GAMMA ships Anti-Lag itself since 2026-11: the add-on for the separate download must not be put over it
+$scenarios['S90_gamma_own_antilag'] = {
+    $s = New-Scenario 'S90_gamma_own_antilag'
+    W "$($s.Root)\$mlRel" ((T "$($s.Root)\$mlRel").Replace('+Anti_Lag_for_GAMMA 1.2', "+Jack Harris's Anti Lag"))
+    W "$($s.Root)\GAMMA\mods\Jack Harris's Anti Lag\gamedata\scripts\night_mutants.script" 'gamma anti lag'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains '+Add-on - Anti-Lag for GAMMA users') "add-on not ticked"
+    Check ((ML $s) -contains "+Jack Harris's Anti Lag") "GAMMA's own stays ticked"
+    Check ($script:lastOut -match "GAMMA's own Anti-Lag needs no patch") "says why"
+}
+
+$scenarios['S88_patch_addons_after_update'] = {
+    $s = New-Scenario 'S88_patch_addons_after_update'
+    Add-PatchZips $s
+    $m = "$($s.Root)\GAMMA\mods"
+    foreach ($k in $optFiles.Keys) { Add-Originals $s $(if ($k -eq $optSss) { '190- Screen Space Shaders 23 - Ascii1457' } else { "for $k" }) $optFiles[$k] }
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    foreach ($k in $optFiles.Keys) {
+        Check ((ML $s) -contains "+$k") "$k`: ticked"
+        Check (@($optFiles[$k] | Where-Object { -not (Test-Path -LiteralPath "$m\$k\gamedata\$_") }).Count -eq 0) "$k`: all its files"
+    }
+    # GAMMA updates some scripts: the old copies must not win over the new ones, the others stay
+    Add-Originals $s "for $optPerf" @('scripts\guards_spawner.script', 'scripts\markers.script') 'newer'
+    Add-Originals $s "for $optSprint" $optFiles[$optSprint] 'newer'
+    $c = Install $s
+    Check ($c -eq 0) "after a GAMMA update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -notcontains "+$optSprint") "sprint: unticked on another version"
+    Check ($script:lastOut -match 'your guards_spawner.script, markers.script is another version, yours is kept') "says which are kept"
+    Check ((ML $s) -contains "+$optPerf" -and (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\perk_based_artefacts.script")) "the file that still fits stays"
+    Check (-not (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\guards_spawner.script")) "the outdated one is removed"
+    Check (-not (Test-Path -LiteralPath "$m\$optPerf\gamedata\scripts\markers_utils.script")) "the compass scripts go together"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+}
+
+# v0.7.7 to v0.7.9 had one add-on per option: all 17 go, whatever is in them
+$scenarios['S89_old_patch_addons_removed'] = {
+    $s = New-Scenario 'S89_old_patch_addons_removed'
+    Add-PatchZips $s
+    $m = "$($s.Root)\GAMMA\mods"; $rel = 'gamedata\scripts\footstep_sounds.script'
+    $ours = 'Add-on - Patch Doom Inspect'; $edited = 'Add-on - Patch Oleh MovementSFX'
+    W "$m\$ours\$rel" 'shipped by an old pack'
+    W "$m\$edited\$rel" 'edited by the player'
+    Add-ModLine $s "+$ours"; Add-ModLine $s "+$edited"
+    $names = @((Get-Content -LiteralPath "$PSScriptRoot\..\catalogue.json" -Raw -Encoding UTF8 | ConvertFrom-Json).modNames | Where-Object { $_ -like 'Add-on - Patch *' })
+    Check ($names.Count -eq 17) "all 17 old names are known (got $($names.Count))"
+    $p = "$($s.Pack)\catalogue.json"; $cat = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+    $cat.modNames = @($cat.modNames) + $names
+    W $p ($cat | ConvertTo-Json -Depth 4)
+    Add-CatalogueEntry $s (Sha "$m\$ours\$rel") 'old pack'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$m\$ours")) "our old add-on is removed"
+    Check ((ML $s) -notcontains "+$ours") "and gone from the list"
+    Check ((ML $s) -notcontains "+$edited") "an edited one is unticked"
+    Check ((T "$m\$edited\$rel") -eq 'edited by the player') "but its files are kept"
+}
+
 $scenarios['S64_chair_fix_only_on_broken_redone'] = {
     $s = New-Scenario 'S64_chair_fix_only_on_broken_redone'
-    Add-PatchOptZips $s
+    Add-PatchZips $s
     $r = $s.Root
     $redone = 'xx-REDone Collection Vol.1 South v3.0 - eAkman'
     W "$r\GAMMA\mods\$redone\$chairRel" "local data = utils_stpk.get_physic_data(se_obj)`r`nutils_stpk.set_physic_data(data, se_obj)`r`n"
@@ -1803,6 +1913,258 @@ $scenarios['S71_glossy_debris_pip'] = {
     Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
     Check (-not (Test-Path -LiteralPath "$a\gp_debris_mat.ps")) "uninstall removes the debris copies"
 }
+
+# --- v0.8.0: GPU Blood built from the player's shaders, Trohm's fixes, near blur, optional blood art ---------
+$trohmAddon = 'Add-on - Trohm Blood and Shader Fixes'
+$xtrohm     = '9 - xTrohm Blood Decals (optional)'
+function Add-TrohmZips ($s) {
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$trohmAddon.zip" @{ 'gamedata\shaders\r3\pp_blur.ps' = 'trohm pp_blur'; 'gamedata\shaders\r3\depth_of_field.ps' = 'trohm dof'; 'meta.ini' = "[General]`r`n" }
+    New-Zip "$($s.Pack)\STEP 2 - MO2 mods\$xtrohm.zip" @{ 'gamedata\shaders\r3\gpu_blood_wounds.h' = 'xtrohm header' }
+}
+function Add-BodyShaders ($s, $mod, [switch]$Odd) {
+    $d = "$($s.Root)\GAMMA\mods\$mod\gamedata\shaders\r3"
+    $ps = "#include `"common.h`"`r`n#include `"sload.h`"`r`nf_deffer main( p_bumped I )`r`n{`r`n`tsurface_bumped S = sload(I);`r`n`tfloat3 Ne = mul(float3x3(I.M1, I.M2, I.M3), S.normal);`r`n}`r`n"
+    $fl = "#include `"sload.h`"`r`nf_deffer main( p_flat I )`r`n{`r`n`tfloat ms = xmaterial;`r`n`tO = pack_gbuffer(Ne, P, float4( D.rgb, def_gloss ));`r`n}`r`n"
+    $sk = (0..4 | ForEach-Object { "v2p_flat main(v_model_skinned_$_ v) { return _main(skinning_$_(v)); }" }) -join "`r`n"
+    $vs = "v2p_flat _main( v_model I )`r`n{`r`n`tv2p_flat O;`r`n`treturn O;`r`n}`r`nv2p_flat main(v_model v) { return _main(v); }`r`n$sk`r`n"
+    foreach ($f in 'deffer_base_bump.ps', 'deffer_base_aref_bump.ps') { W "$d\$f" $ps }
+    foreach ($f in 'deffer_base_flat.ps', 'deffer_base_aref_flat.ps') { W "$d\$f" $fl }
+    W "$d\deffer_model_bump.vs" $vs
+    W "$d\deffer_model_flat.vs" $(if ($Odd) { 'something new' } else { $vs })
+    Add-ModLine $s "+$mod"
+}
+$scenarios['S80_gpu_blood_addon'] = {
+    $s = New-Scenario 'S80_gpu_blood_addon'
+    Add-TrohmZips $s
+    Add-BodyShaders $s 'My Shaders'
+    W "$($s.Root)\GAMMA\mods\Trohm Slop Fixes\gamedata\shaders\r3\deffer_base_bump.ps" 'trohm test build bind_data'
+    Add-ModLine $s '+Trohm Slop Fixes'
+    W "$($s.Root)\GAMMA\mods\My Shaders\gamedata\shaders\r3\pp_blur.ps" 'not a version we know'
+    $pre = Snap $s.Root
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $a = "$($s.Root)\GAMMA\mods\$trohmAddon\gamedata\shaders\r3"
+    Check (@(Get-ChildItem -LiteralPath $a -File).Count -eq 6) "six body shaders, nothing else"
+    Check ((T "$a\deffer_base_bump.ps") -match 'surface_bumped S[\s\S]*apply_gpu_blood_wounds_view\(I\.RDrops[\s\S]*float3 Ne') "bump: wounds go between the surface and its normal, from the player's file"
+    Check ((T "$a\deffer_base_flat.ps") -match 'float4\( D\.rgb, wound_gloss \)') "flat: the gbuffer takes the wound gloss"
+    Check (([regex]::Matches((T "$a\deffer_model_flat.vs"), 'u_position\(v\.P\)')).Count -eq 5) "all five skinned mains pass the bind position"
+    Check (-not (Test-Path -LiteralPath "$a\pp_blur.ps")) "a pp_blur.ps that is not the original of Trohm's fix is left alone"
+    Check ((ML $s) -contains '-Trohm Slop Fixes') "Trohm's own test build is unticked"
+    Check ((ML $s) -contains "+$trohmAddon") "add-on ticked"
+    Check ([Array]::IndexOf((ML $s), "+$trohmAddon") -lt [Array]::IndexOf((ML $s), '+My Shaders')) "add-on is above the player's shaders"
+    Check ((ML $s) -contains "-$xtrohm") "xTrohm Blood Decals installed unticked"
+    W "$($s.Root)\$mlRel" (((ML $s) -replace [regex]::Escape("-$xtrohm"), "+$xtrohm") -join "`r`n")
+    $c = Install $s
+    Check ($c -eq 0) "re-run exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((ML $s) -contains "+$xtrohm") "re-run keeps xTrohm ticked when the player ticked it"
+    Check (([regex]::Matches((T "$a\deffer_base_bump.ps"), 'gpu_blood_wounds\.h')).Count -eq 1) "re-run: patched once"
+}
+$scenarios['S81_gpu_blood_unknown_layout'] = {
+    $s = New-Scenario 'S81_gpu_blood_unknown_layout'
+    Add-TrohmZips $s
+    Add-BodyShaders $s 'Odd Shaders' -Odd
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$($s.Root)\GAMMA\mods\$trohmAddon")) "one unknown shader: no body shader is changed"
+    Check ($script:lastOut -match 'keeps the old blood') "and the installer says so"
+}
+$scenarios['S82_near_blur_once'] = {
+    foreach ($case in @(@('0.', '0.02', 'the 0 an older pack wrote becomes 0.02'), @('1.', '0.02', 'the old engine default 1 becomes 0.02'), @('0.5', '0.5', 'a value the player set stays'))) {
+        $s = New-Scenario "S82_near_blur_$($case[0])x"
+        $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+        # what a v0.7.9 install left behind
+        $f = "$($s.Pack)\install.ps1"; $now = T $f
+        W $f ($now -replace "('r__svp_near_blur'\s*=\s*)'0\.02'", "`$1'0.'")
+        $c = Install $s
+        Check ($c -eq 0) "old install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\.\s*$') "old pack wrote 0"
+        W $f $now
+        W $ltx ((T $ltx) -replace '(?m)^r__svp_near_blur 0\.', "r__svp_near_blur $($case[0])")
+        $c = Install $s
+        Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        Check ((T $ltx) -match "(?m)^r__svp_near_blur $([regex]::Escape($case[1]))\s*`$") $case[2]
+        W $ltx ((T $ltx) -replace '(?m)^r__svp_near_blur \S+', 'r__svp_near_blur 0')
+        $c = Install $s
+        if ($case[0] -ne '0.5') { Check ((T $ltx) -match '(?m)^r__svp_near_blur 0\s*$') "switched off again by the player after that: stays off" }
+    }
+}
+
+# --- v0.8.0: renamed copies of the engine archive that the game still loads (player reports 2026-12-22) ----------
+$dbDir = 'Anomaly\db\mods'
+$scenarios['S83_stray_archives'] = {
+    $s = New-Scenario 'S83_stray_archives'
+    $r = $s.Root; $d = "$r\$dbDir"
+    W "$d\00_modded_exes_gamedata.old.db0" 'SR db0 of some hand install'
+    W "$d\00_modded_exes_gamedata - Copy.db0" 'another copy'
+    W "$d\zz_mine.db0" 'SR db0 v0.5.2'                      # renamed, but its content is one of our archives
+    W "$d\000_shader_placeholder.db0" 'placeholder'
+    W "$d\00_modded_exes_gamedata.db0.bak" 'not loaded by the game'
+    W "$d\my_own_mod.db0" 'a mod of the player'
+    W "$r\GAMMA\overwrite\db\mods\00_modded_exes_gamedata.db0" 'copy in overwrite'
+    W "$r\GAMMA\mods\Old exes renamed\db\mods\00_modded_exes_gamedata.old.db0" 'old exes db'
+    Add-ModLine $s '+Old exes renamed'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $names = @(Get-ChildItem -LiteralPath $d -File | ForEach-Object Name | Sort-Object) -join '|'
+    Check ($names -eq '00_modded_exes_gamedata.db0|00_modded_exes_gamedata.db0.bak|000_shader_placeholder.db0|my_own_mod.db0' -or
+           $names -eq '000_shader_placeholder.db0|00_modded_exes_gamedata.db0|00_modded_exes_gamedata.db0.bak|my_own_mod.db0') "only the old copies left the folder ($names)"
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'SR db0 v0.5.2') "the new archive is in place"
+    Check (-not (Test-Path -LiteralPath "$r\GAMMA\overwrite\db\mods\00_modded_exes_gamedata.db0")) "copy in MO2's overwrite moved too"
+    $rec = @(Get-ChildItem -LiteralPath "$r\.slopray\recovery" -Recurse -File | ForEach-Object Name)
+    Check (@($rec | Where-Object { $_ -like '*.db0' }).Count -eq 4) "all four are in the recovery folder, none deleted"
+    Check ((ML $s) -contains '-Old exes renamed') "a mod with a renamed archive is unticked"
+    Check ($script:lastOut -match "'my_own_mod\.db0' is not from this pack") "warns about an unknown archive"
+    Check ($script:lastOut -notmatch "'(000_shader_placeholder|00_modded_exes_gamedata[^']*)' is not from this pack") "and not about the engine's own, the placeholder or the moved copies"
+    Check ((T "$r\.slopray\backup\$dbDir\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "the player's own archive is the backup"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "uninstall puts the player's archive back"
+    Check (-not (Test-Path -LiteralPath "$d\00_modded_exes_gamedata.old.db0")) "uninstall does not bring the old copy back"
+}
+$scenarios['S84_stray_archive_uninstall'] = {
+    $s = New-Scenario 'S84_stray_archive_uninstall'
+    $r = $s.Root; $d = "$r\$dbDir"
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    W "$d\00_modded_exes_gamedata.old.db0" 'made by hand after the install'
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check (-not (Test-Path -LiteralPath "$d\00_modded_exes_gamedata.old.db0")) "uninstaller moves the old copy"
+    Check ($script:lastOut -match 'old copy of the engine archive that the game still loaded') "and says where it went"
+    # a copy that turns up after the uninstall: a second run still handles it
+    W "$d\00_modded_exes_gamedata (1).db0" 'again'
+    $c = Uninstall $s
+    Check ($c -eq 0 -and -not (Test-Path -LiteralPath "$d\00_modded_exes_gamedata (1).db0")) "a second uninstall run moves a later copy (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "the player's archive stays"
+}
+$scenarios['S85_old_db0_is_the_original'] = {
+    # installed an older pack by hand: ours in place, their own renamed to .old.db0
+    $s = New-Scenario 'S85_old_db0_is_the_original'
+    $r = $s.Root; $d = "$r\$dbDir"
+    W "$d\00_modded_exes_gamedata.old.db0" (T "$d\00_modded_exes_gamedata.db0")
+    W "$d\00_modded_exes_gamedata.db0" 'SR db0 v0.5.2'
+    W "$($s.Pack)\STEP 1 - Engine\db\mods\00_modded_exes_gamedata.db0" 'SR db0 v0.8.0'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'SR db0 v0.8.0') "new archive in place"
+    Check (@(Get-ChildItem -LiteralPath $d -Filter '*.db0').Count -eq 1) "no second archive"
+    $c = Uninstall $s
+    Check ($c -eq 0) "uninstall exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T "$d\00_modded_exes_gamedata.db0") -eq 'GAMMA original db0') "uninstall restores the original from .old.db0"
+}
+$scenarios['S86_reload_fix'] = {
+    $s = New-Scenario 'S86_reload_fix'
+    $z = 'Add-on - Reload Animation Fix'; $g = 'gamedata\scripts'
+    New-Zip "$($s.Pack)\STEP 3 - Optional\$z.zip" @{ "$g\oleh_fluid_weapon_draw_reload.script" = 'fixed oleh'; "$g\ver_dynamic_reload_speeds.script" = 'fixed drs' }
+    # the test pack's "original" of Oleh's script is this text
+    $f = "$($s.Pack)\install.ps1"; $orig = "oleh original`r`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $hash = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes("oleh original`n")) | ForEach-Object { $_.ToString('x2') })
+    W $f ((T $f) -replace "('scripts\\oleh_fluid_weapon_draw_reload\.script' = )'[0-9a-f]{64}'", "`$1'$hash'")
+    W "$($s.Root)\GAMMA\mods\Oleh\$g\oleh_fluid_weapon_draw_reload.script" $orig
+    W "$($s.Root)\GAMMA\mods\DRS\$g\ver_dynamic_reload_speeds.script" 'some other version'
+    Add-ModLine $s '+Oleh'; Add-ModLine $s '+DRS'
+    $c = Install $s
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $a = "$($s.Root)\GAMMA\mods\$z\$g"
+    Check ((T "$a\oleh_fluid_weapon_draw_reload.script") -eq 'fixed oleh') "script whose original is in use: fixed"
+    Check (-not (Test-Path -LiteralPath "$a\ver_dynamic_reload_speeds.script")) "another version: left alone"
+    Check ([Array]::IndexOf((ML $s), "+$z") -ge 0 -and [Array]::IndexOf((ML $s), "+$z") -lt [Array]::IndexOf((ML $s), '+Oleh')) "ticked, above the mod it fixes"
+}
+
+# --- no performance regressions (Walter's rule, docs/DISTRIBUTION.md): a setting that costs FPS ships off ----------
+$scenarios['S87_no_fps_regression'] = {
+    $script:scenario = 'S87_no_fps_regression'
+    Write-Host "  $($script:scenario)"
+    $repo = Split-Path -Parent $src
+    # engine defaults: raising one of these needs a benchmark and Walter's OK first
+    $cpp = (T "$repo\src\Layers\xrRender\svp_console.cpp") + (T "$repo\src\Layers\xrRender\xrRender_console.cpp")
+    foreach ($d in @(@('ps_r__svp_lens_after_upscale', 0), @('ps_r_upscaler_post_after', 0), @('ps_r__svp_supersample', 1.2),
+                     @('ps_r__svp_lens_shooter', 0), @('ps_r__svp_sss_sun', 0), @('ps_r__svp_wpn_dof', 0))) {
+        $m = [regex]::Match($cpp, "(?m)^(?:int|float|u32) $($d[0]) = ([0-9.]+)f?;")
+        Check ($m.Success -and [double]::Parse($m.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) -le $d[1]) "engine default $($d[0]) is at most $($d[1]) (found '$($m.Groups[1].Value)')"
+    }
+    Check ($cpp -match '(?m)^int ps_r__svp_skip_volumetric = 1;') "engine default: no volumetric lights in the scope pass"
+    # the installer and both copies of the menu agree
+    Check ((T "$src\install.ps1") -match "(?m)^\s*'r__svp_lens_after_upscale'\s*=\s*'0'") "installer writes r__svp_lens_after_upscale 0"
+    foreach ($g in 'gamedata', 'extras\dlss_gamma\gamedata') {
+        Check ((T "$repo\$g\scripts\modxml_dlss_options.script") -match 'id = "svp_lens_after_upscale", type = "list", val = 0,') "menu default is Off ($g)"
+    }
+    # v0.7.8 shipped with it on and its installer did not touch it: the update turns the saved 1 off, once
+    $s = New-Scenario 'S87_no_fps_regression'
+    $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+    $f = "$($s.Pack)\install.ps1"; $now = T $f
+    W $f ($now -replace "(?m)^\s*'r__svp_lens_after_upscale'.*\r?\n", '')
+    $c = Install $s
+    Check ($c -eq 0) "old install exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    W $ltx ((T $ltx).TrimEnd() + "`r`nr__svp_lens_after_upscale 1`r`n")
+    W $f $now
+    $c = Install $s
+    Check ($c -eq 0) "update exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 0\s*$' -and (T $ltx) -notmatch '(?m)^r__svp_lens_after_upscale 1') "the 1 saved by v0.7.8 becomes 0"
+    W $ltx ((T $ltx) -replace '(?m)^r__svp_lens_after_upscale 0', 'r__svp_lens_after_upscale 1')
+    $c = Install $s
+    Check ((T $ltx) -match '(?m)^r__svp_lens_after_upscale 1\s*$') "switched on by the player after that: stays on"
+}
+
+# DLSS 5 for AMD: unpacked and built before anything changes; a bad model falls back to the FSR install
+$scenarios['S92_amd_dlss5'] = {
+    $exe = "$base\extract.exe"
+    [void][IO.Directory]::CreateDirectory($base)
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'class P { static int Main(string[] a) { foreach (string f in new[]{"dlssnr.bin","dlssnr-small.bin"}) System.IO.File.WriteAllText(a[1] + "\\" + f, "model of " + System.IO.File.ReadAllText(a[0]) + f); return 0; } }'
+    foreach ($bad in $false, $true) {
+        $s = New-Scenario "S92_amd_dlss5_$bad"
+        $s8 = "$($s.Pack)\STEP 8 - AMD DLSS 5"; $bin = "$($s.Root)\Anomaly\bin"; $ltx = "$($s.Root)\Anomaly\appdata\user.ltx"
+        New-Zip "$s8\AMDNR-v1.zip" @{ 'OptiScaler.dll' = 'amdnr'; 'AMDNRFinalImageFlow.dll' = 'flow'; 'OptiScaler\libxess.dll' = 'amd xess'; 'README.md' = 'readme' }
+        W "$s8\m\MochizukiNrRuntime.dll" 'mochi'; W "$s8\m\dlssnr-amd\shaders\a.spv" 'spv'
+        [void][IO.Directory]::CreateDirectory("$s8\m\model-tools"); Copy-Item -LiteralPath $exe "$s8\m\model-tools\dlssnr_extract_model.exe"
+        [IO.Compression.ZipFile]::CreateFromDirectory("$s8\m", "$s8\AMDNR-Mochi-1.zip"); Remove-Item -LiteralPath "$s8\m" -Recurse -Force
+        W "$s8\OptiScaler_AMD_Windows.ini" 'amd ini'
+        $sum = foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" "model of $(if ($bad) { 'other' } else { 'dlss 5 model' })$f"; "$(Sha "$base\h")  $f" }
+        W "$s8\model.sha256" ($sum -join "`n")
+        $pre = Snap $s.Root
+        $oldTemp = $env:TEMP; $env:TEMP = "$base\temp_$bad"; [void][IO.Directory]::CreateDirectory($env:TEMP)   # its own: tests run side by side
+        try { $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5') } finally { $left = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Filter 'slopray_amd_*'); $env:TEMP = $oldTemp }
+        Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+        if ($bad) {
+            Check ($script:lastOut -match 'was not built correctly' -and -not (Test-Path -LiteralPath "$bin\dxgi.dll") -and -not (Test-Path -LiteralPath "$bin\dlssnr-amd")) "wrong model: nothing of AMD DLSS 5 installed, and said so"
+            Check ((T $ltx) -match '(?m)^r_upscaler fsr3' -and (T $ltx) -notmatch 'r_amd_dlss5_mode') "wrong model: plain FSR settings"
+        } else {
+            Check ((T "$bin\dxgi.dll") -eq 'amdnr' -and (T "$bin\OptiScaler.ini") -eq 'amd ini' -and (T "$bin\OptiScaler\libxess.dll") -eq 'amd xess' -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "AMDNR and Mochi in Anomaly\bin"
+            Check ((T "$bin\dlssnr-amd\dlssnr.bin") -eq 'model of dlss 5 modeldlssnr.bin' -and (Test-Path -LiteralPath "$bin\dlssnr-amd\shaders\a.spv")) "model built from the pack's NVIDIA file"
+            Check (-not (Test-Path -LiteralPath "$bin\README.md") -and -not (Test-Path -LiteralPath "$bin\model-tools")) "only what the game needs is copied"
+            Check ((T $ltx) -match '(?m)^r_upscaler fsr4' -and (T $ltx) -match '(?m)^r_amd_dlss5_mode auto') "FSR 4 and the AMD mode set"
+        }
+        Check ($script:lastOut -match 'about a minute' -and $left.Count -eq 0) "unpacked in the temp folder, and that is removed"
+        $c = Uninstall $s
+        Assert-BackToOriginal $pre $s.Root "uninstall removes it all"
+    }
+}
+
+# the pack's real AMD zips (3,000 files), only when SLOPRAY_AMD_ZIPS names their folder. The model tool is a stand-in.
+if ($env:SLOPRAY_AMD_ZIPS) { $scenarios['S93_amd_real_zips'] = {
+    $exe = "$base\extract.exe"
+    [void][IO.Directory]::CreateDirectory($base)
+    Add-Type -OutputType ConsoleApplication -OutputAssembly $exe -TypeDefinition 'class P { static int Main(string[] a) { foreach (string f in new[]{"dlssnr.bin","dlssnr-small.bin"}) System.IO.File.WriteAllText(a[1] + "\\" + f, f); return 0; } }'
+    $s = New-Scenario "S93_amd_real_zips"
+    $s8 = "$($s.Pack)\STEP 8 - AMD DLSS 5"; $bin = "$($s.Root)\Anomaly\bin"
+    [void][IO.Directory]::CreateDirectory($s8)
+    Copy-Item -Path "$env:SLOPRAY_AMD_ZIPS\AMDNR-*.zip" -Destination $s8
+    $z = [IO.Compression.ZipFile]::Open((Get-ChildItem -LiteralPath $s8 -Filter 'AMDNR-Mochi-*.zip')[0].FullName, 'Update')
+    $z.GetEntry('model-tools/dlssnr_extract_model.exe').Delete()
+    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $exe, 'model-tools/dlssnr_extract_model.exe'); $z.Dispose()
+    W "$s8\OptiScaler_AMD_Windows.ini" 'amd ini'
+    W "$s8\model.sha256" ($(foreach ($f in 'dlssnr.bin', 'dlssnr-small.bin') { W "$base\h" $f; "$(Sha "$base\h")  $f" }) -join "`n")
+    $pre = Snap $s.Root
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $c = Run "$($s.Pack)\install.ps1" $s.Root @('-GpuName', 'AMD Radeon RX 9070 XT', '-Amd', '-AmdDlss5')
+    Write-Host "    install: $([int]$t.Elapsed.TotalSeconds) s"
+    Check ($c -eq 0) "exit 0 (got $c)"; Show-OnFail ($c -eq 0)
+    $n = @(Get-ChildItem -LiteralPath "$bin\dlssnr-amd" -Recurse -File).Count
+    Check ($n -gt 2900 -and (Test-Path -LiteralPath "$bin\dxgi.dll") -and (Test-Path -LiteralPath "$bin\AMDNRFinalImageFlow.dll") -and (Test-Path -LiteralPath "$bin\MochizukiNrRuntime.dll")) "all runtime files placed ($n in dlssnr-amd)"
+    $t.Restart(); $c = Uninstall $s; Write-Host "    uninstall: $([int]$t.Elapsed.TotalSeconds) s"
+    Assert-BackToOriginal $pre $s.Root "uninstall removes all of it"
+} }
 
 # --- run ---------------------------------------------------------------------
 Write-Host "Slop-Ray installer tests in $base"

@@ -25,6 +25,31 @@ enum
 };
 extern ECORE_API u32 ps_r_upscaler_sunshafts;
 extern ECORE_API int ps_r_dlss_hdr_input;
+#if defined(USE_DX11)
+// 1 = allow probing NGX/DLSS/DLSS-G on non-NVIDIA GPUs (e.g. AMD with proxy/reimplementation); needs vid_restart.
+extern ECORE_API int ps_r_dlss_allow_non_nvidia;
+// 0=off, 1=auto (detect Wine/Proton), 2=linux, 3=windows; needs vid_restart.
+extern ECORE_API u32 ps_r_amd_dlss5_mode;
+extern ECORE_API xr_token amd_dlss5_mode_token[];
+extern ECORE_API bool r_amd_dlss5_is_wine_proton();
+extern ECORE_API u32 r_amd_dlss5_effective_os(); // returns 0 (off), 2 (linux), or 3 (windows)
+extern ECORE_API bool r_amd_dlss5_allow_non_nvidia();
+#endif
+#ifdef XR_DX12_BRIDGE
+// 1 = run DLSS SR on D3D12PresentBridge (NVSDK_NGX_D3D12_*) instead of DX11 NGX (falls back to DX11).
+extern ECORE_API int ps_r_dlss_dx12;
+// 1 = allow loading a local <exe_dir>\d3d12.dll proxy before System32.
+extern ECORE_API int ps_r_dx12_allow_local_dll;
+// 1 = warn instead of rejecting unsigned amd_fidelityfx_loader_dx12.dll / sl.interposer.dll proxies.
+extern ECORE_API int ps_r_upscaler_allow_unsigned_proxy;
+extern ECORE_API bool r_amd_dlss5_use_dlss_dx12();
+extern ECORE_API bool r_amd_dlss5_allow_unsigned_proxy();
+extern ECORE_API bool r_amd_dlss5_allow_local_d3d12();
+#endif
+#if defined(USE_DX11)
+// 1 = preserve upscaler/FG history across PiP ADS edges and zoom FOV swings; 0 = stock resets (live-toggleable).
+extern ECORE_API int ps_r_upscaler_no_ads_reset;
+#endif
 extern ECORE_API int trees_branches_cullmode;
 extern ECORE_API int trees_trunk_alphamask;
 extern ECORE_API Fvector3 ps_ssfx_sun_resolution;
@@ -516,6 +541,23 @@ extern ECORE_API int ps_r__light_lean;
 extern ECORE_API int ps_r__device_state_interval;
 // 0 scans every constant buffer slot on every draw like today, 1 walks only the bound slots, 2 also runs the full scan and reports misses
 extern ECORE_API int ps_r__cb_dirty_list;
+
+// New Blood Decal Engine (GPU bind-pose wound buffer for permanent zero-stall model decals)
+extern ECORE_API int ps_r__gpu_blood_decals;
+extern ECORE_API int ps_r__gpu_blood_max_wounds_enable;
+extern ECORE_API int ps_r__gpu_blood_max_wounds;
+extern ECORE_API int ps_r__gpu_blood_intensity_enable;
+extern ECORE_API float ps_r__gpu_blood_intensity;
+extern ECORE_API int ps_r__gpu_blood_size_enable;
+extern ECORE_API float ps_r__gpu_blood_size_scale;
+extern ECORE_API int ps_r__blood_particle_throttle;
+extern ECORE_API int ps_r__blood_particle_cooldown_ms;
+extern ECORE_API int ps_r__gpu_blood_style;
+extern ECORE_API float ps_r__gpu_blood_drip;
+extern ECORE_API float ps_r__gpu_blood_depth;
+extern ECORE_API float ps_r__gpu_blood_soak;
+extern ECORE_API float ps_r__gpu_blood_redness;
+extern ECORE_API float ps_r__gpu_blood_hole_size;
 
 
 extern void xrRender_initconsole();

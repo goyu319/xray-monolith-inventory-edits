@@ -7,6 +7,7 @@
 // definitions and registration live in svp_console.cpp
 
 extern ECORE_API int scope_svp_enabled; // true PiP scope mode with zero off and positive inputs objective
+extern int svp_mode_held_off; // the PiP mode the player set while svp_require_framework keeps it off, else 0
 extern ECORE_API int scope_debug; // scope debug overlay level
 extern ECORE_API int ps_r__3db_debug; // ballistics overlay level
 
@@ -103,7 +104,23 @@ extern ECORE_API int ps_r__svp_thermal_sim;
 extern ECORE_API float ps_r__svp_twilight;
 extern ECORE_API float ps_r__svp_parallax;
 extern ECORE_API int ps_r__svp_reticle_fit;
+extern ECORE_API int ps_r__svp_near_blur_enable;
 extern ECORE_API float ps_r__svp_near_blur;
+extern ECORE_API float ps_r__svp_near_blur_translucency;
+extern ECORE_API float ps_r__svp_near_blur_range;
+extern ECORE_API int ps_r__svp_laser_blur_enable;
+extern ECORE_API float ps_r__svp_laser_blur_strength;
+extern ECORE_API float ps_r__svp_laser_blur_inner;
+extern ECORE_API float ps_r__svp_laser_blur_falloff;
+extern ECORE_API float ps_r__svp_laser_blur_boost;
+extern ECORE_API int ps_r__svp_laser_dot_fix;
+extern ECORE_API float ps_r__svp_laser_dot_size;
+extern ECORE_API float ps_r__svp_laser_dot_brightness;
+extern ECORE_API int ps_r__svp_laser_dust_enable;
+extern ECORE_API float ps_r__svp_laser_dust_strength;
+extern ECORE_API int ps_r__svp_laser_flicker_enable;
+extern ECORE_API float ps_r__svp_laser_flicker_strength;
+extern ECORE_API float ps_r__svp_laser_flicker_live;
 extern ECORE_API float ps_r__svp_focus_m;
 extern ECORE_API int ps_r__svp_authored_optics;
 extern ECORE_API float ps_r__svp_eyebox;

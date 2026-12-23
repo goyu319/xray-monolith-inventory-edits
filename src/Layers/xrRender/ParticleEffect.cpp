@@ -952,6 +952,7 @@ void CParticleEffect::Render(float)
 
 			if (dwCount)
 			{
+				Fmatrix particle_world = Fidentity;
 #ifndef _EDITOR
 				CHudInitializer initalizer(false);
 				if (GetHudMode())
@@ -971,12 +972,18 @@ void CParticleEffect::Render(float)
 					{
 						initalizer.SetHudMode();
 						RImplementation.rmNear();
-						ApplyTexgen(Device.mFullTransform);
+						Fmatrix texgen = Device.mFullTransform;
+						if (Device.hud_frame_relative()) // F8: world-space particle vertices under the HUD-frame view
+						{
+							particle_world.translate(Fvector().invert(Device.vHudOrigin));
+							texgen.mul(Device.mFullTransform, particle_world);
+						}
+						ApplyTexgen(texgen);
 					}
 				}
 #endif
 
-				RCache.set_xform_world(Fidentity);
+				RCache.set_xform_world(particle_world);
 				RCache.set_Geometry(geom);
 #if defined(USE_DX11) && !defined(_EDITOR)
 				if (gpuSprite) RCache.set_Vertices(BloodGpuParticles::Vertices(), sizeof(FVF::LIT));

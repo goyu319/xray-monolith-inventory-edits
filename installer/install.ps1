@@ -1,5 +1,5 @@
 # ===========================================================================
-#  1-click installer: GAMMA v0.7.9-dev (DX12 + frame gen + bodycam + PiP
+#  1-click installer: GAMMA v0.8.0-dev (DX12 + frame gen + bodycam + PiP
 #  scopes + DLSS/FSR)
 #
 #  PLAIN TEXT SCRIPT. Read it in Notepad first if you like. It:
@@ -11,8 +11,7 @@
 #        is kept forever, so updates never lose your real original.
 #     4. unpacks the MO2 mods + the add-ons your mod list needs
 #     5. ticks + orders them in your active MO2 profile and unticks
-#        old/conflicting versions. Screen Space Shaders 24 found: switches
-#        back to SSS 23.5 (the uninstaller brings SSS24 back)
+#        old/conflicting versions. Works with Screen Space Shaders 24 and 23.5
 #     6. adds "Anomaly (DX12 + Frame Gen)" to MO2's launch dropdown
 #     7. RTX 20/30/40 only: installs OptiScaler (STEP 6) with its built-in
 #        frame gen unlock, so DLSS 2x/3x/4x shows up in the game menu
@@ -23,15 +22,16 @@
 #  Everything it does is written to <game folder>\.slopray\record.json, so the
 #  uninstaller can put your files back. If it fails or is stopped part-way,
 #  it undoes what it did (or offers to on the next run).
-#  Never touches the internet, never writes outside your STALKER folder.
+#  Never touches the internet, never writes outside your STALKER folder
+#  (except a temp folder for DLSS 5 on AMD, removed at the end).
 #  Safe to run again.
 #     -DryRun     show what would happen, change nothing
-#     -Dlss5      also install DLSS 5 / Neural Rendering (STEP 6, RTX only)
-#     -OptiScaler 0.1.38   OptiScaler F5 version (STEP 6). Default 0.1.35, the one
-#                 played since v0.5; 0.1.38 adds DLSS 5 "Model resolution", untested
+#     -Dlss5      also install DLSS 5 / Neural Rendering (STEP 6, stops without an RTX card)
+#     -Amd        AMD Radeon: FSR defaults, no OptiScaler, even if an NVIDIA card is found
+#     -AmdDlss5   with -Amd: also DLSS 5 on AMD (STEP 8, experimental). Without it the installer asks
 #     -GamePath "D:\Games\S.T.A.L.K.E.R. GAMMA"   skip auto-detection (the folder
 #                 with Anomaly + GAMMA in it, or either of those two)
-#     -AskPath    don't search, ask for the folder (INSTALL - choose folder.bat)
+#     -AskPath    don't search, ask for the folder
 #     -Yes        don't ask, just do it
 #     -GpuName "NVIDIA GeForce RTX 3060"   testing only: pretend this GPU
 # ===========================================================================
@@ -41,16 +41,19 @@ param(
     [switch]$AskPath,
     [switch]$DryRun,
     [switch]$Dlss5,
-    [ValidateSet('0.1.35', '0.1.38')][string]$OptiScaler = '0.1.35',
+    [switch]$Amd,
+    [switch]$AmdDlss5,
     [switch]$Yes,
     [string]$GpuName
 )
 
 $ErrorActionPreference = 'Stop'
-$pack = Split-Path -Parent $MyInvocation.MyCommand.Path
-Import-Module "$pack\SlopRay.psm1" -Force -DisableNameChecking
-$PackVersion = 'v0.7.9-dev'
-$OptiDefault = '0.1.35'      # the F5 version in STEP 6 itself; others are "STEP 6\F5 <version>"
+$tools = Split-Path -Parent $MyInvocation.MyCommand.Path
+# in the pack the scripts sit in "Installer files", next to the STEP folders
+$pack = $(if (Get-ChildItem -LiteralPath $tools -Directory -Filter 'STEP 1*') { $tools } else { Split-Path -Parent $tools })
+Import-Module "$tools\SlopRay.psm1" -Force -DisableNameChecking
+$PackVersion = 'v0.8.0-dev'
+$OptiVersion = '0.1.38'      # the F5 version in STEP 6
 $fail = 0
 $todo = New-Object System.Collections.Generic.List[string]
 $utf8 = New-Object System.Text.UTF8Encoding($false)   # MO2 files have no BOM
@@ -68,6 +71,7 @@ function Head ($m) {
     Write-Host ("-" * 70)
 }
 function Pause-End ($code) {
+    if ($script:tmp8) { try { [IO.Directory]::Delete($script:tmp8, $true) } catch { } }
     try { Stop-Transcript | Out-Null } catch { }
     if ($script:sr -and (Test-Path -LiteralPath $script:sr.Dir)) {
         try {
@@ -122,6 +126,12 @@ elseif ($avx -eq $false) {
 # --- 2. find the game ----------------------------------------------------
 Head "Finding your STALKER GAMMA folder"
 try { $inst = Select-GammaInstall $GamePath $pack -Ask:$AskPath -NoPrompt:$Yes } catch { Bad $_.Exception.Message; Pause-End 1 }
+# more than one G.A.M.M.A., or the wrong one found: pick it here, before anything is read or changed
+if (-not ($GamePath -or $AskPath -or $Yes -or $DryRun)) {
+    Say "  found: $(Show-GammaInstall $inst)"
+    $a = $(try { Read-Host "Right folder? Press Enter for yes, or type F to choose another" } catch { '' })
+    if ($a -match '^\s*f') { try { $inst = Select-GammaInstall '' $pack -Ask } catch { Bad $_.Exception.Message; Pause-End 1 } }
+}
 $root    = $inst.Home          # where .slopray and the uninstaller go
 $anomaly = $inst.Anomaly
 $gamma   = $inst.Mo2           # the G.A.M.M.A. MO2 folder
@@ -131,7 +141,7 @@ if ($inst.Split) {
     Good "found G.A.M.M.A. (MO2):  $gamma"
 } else { Good "found: $root" }
 
-try { $sr = Open-SlopRay $inst "$pack\catalogue.json" } catch { Bad $_.Exception.Message; Pause-End 1 }
+try { $sr = Open-SlopRay $inst "$tools\catalogue.json" } catch { Bad $_.Exception.Message; Pause-End 1 }
 if ($sr.WasNew) { Good "no earlier Slop-Ray record (first install with this installer)" }
 else { Good "Slop-Ray record found (last state: $($sr.Record.state))" }
 
@@ -158,7 +168,7 @@ if (-not $sr.WasNew -and $sr.Record.state -eq 'uninstalling') {
 # (a cut-off zip would otherwise stop the installer with a confusing error) and before
 # anything is changed. (catalogue.json cannot do this: it only holds the hashes of PAST releases.)
 Head "Checking the pack files"
-$manifestFile = "$pack\pack-manifest.json"
+$manifestFile = "$tools\pack-manifest.json"
 if (-not (Test-Path -LiteralPath $manifestFile)) {
     Warn "this pack has no pack-manifest.json, so its files were not checked against a list."
 } else {
@@ -219,10 +229,27 @@ foreach ($p in $place) {
 }
 Good "$($place.Count) engine files to copy$(if ($engineChange) { '' } else { ' (engine already this version)' })"
 
+# Renamed copies of the engine archive still load and win over the new one (player reports 2026-12-22).
+$strays = Get-StrayArchives $sr
+if ($strays.Count) {
+    Head "Old copies of the engine archive"
+    foreach ($d in $strays) { Warn "the game still loads '$d' and it overrides the new files: it will be moved to $($sr.Dir)\recovery" }
+    $engineChange = $true        # shaders built with the old files in the way are wrong too
+}
+
+# Any other archive beside the engine's loads too and can override it. It may be a mod of yours, so only warn.
+$otherDbs = @(Get-ChildItem -LiteralPath (Resolve-Rel $sr 'Anomaly\db\mods') -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -match '^\.x?db' -and $_.Name -notin '00_modded_exes_gamedata.db0', '000_shader_placeholder.db0' -and
+                   (Get-Rel $sr $_.FullName) -notin $strays })
+if ($otherDbs.Count) {
+    Head "Other archives in Anomaly\db\mods"
+    foreach ($f in $otherDbs) { Warn "'$($f.Name)' is not from this pack and the game loads it too. Not sure why it is there? Move it out of db\mods (left as it is)" }
+}
+
 # An engine from a pack before v0.7 means saves made on it: v0.7 changed offline A-Life, and a
 # player who updated mid-save from v0.5 crashed after 10-15 min. The catalogue names the pack.
 $oldEngine = $null
-$catPath = "$pack\catalogue.json"
+$catPath = "$tools\catalogue.json"
 if (Test-Path -LiteralPath $catPath) {
     $catNames = (Get-Content -LiteralPath $catPath -Raw -Encoding UTF8 | ConvertFrom-Json).hashes
     foreach ($exe in 'AnomalyDX12.exe', 'AnomalyDX11AVX.exe') {
@@ -247,6 +274,13 @@ if (-not $gpu) {
 $rtx       = $gpu -match 'NVIDIA.*RTX'
 $rtxFg     = $gpu -match 'RTX\s*(40|50)\d\d'          # DLSS frame gen without any unlock
 $needsUnlk = $gpu -match 'RTX\s*(20|30|40)\d\d'       # unlock: 20/30 get FG, 40 gets 3x/4x
+if ($Amd) {
+    if ($rtx) { Warn "this PC has an NVIDIA RTX card ($gpu). The AMD installer sets it up for FSR; for DLSS run 'INSTALL - Standard (no DLSS 5).bat' instead." }
+    $rtx = $rtxFg = $needsUnlk = $false
+} elseif ($Dlss5 -and $gpu -and -not $rtx) {
+    Bad "DLSS 5 needs an NVIDIA RTX card, this PC has: $gpu. Run 'INSTALL - AMD.bat' (AMD) or 'INSTALL - Standard (no DLSS 5).bat' instead. Nothing was changed."
+    Pause-End 1
+}
 
 # HAGS (Hardware-accelerated GPU scheduling) should be on for the DX12 exe. Read only: the
 # installer never changes Windows settings, it tells you where the switch is.
@@ -267,9 +301,65 @@ $doOpti = $needsUnlk -or $Dlss5
 $optiIni = $null
 Head "OptiScaler (frame gen unlock$(if ($Dlss5) { ' + DLSS 5' }))"
 Say "  GPU: $(if ($gpu) { $gpu } else { 'unknown' })"
-if (-not $doOpti) {
+$amdStage = $null
+if ($Amd -and -not $AmdDlss5 -and -not $Yes -and -not $DryRun) {
+    Say ""
+    Say "  Your install gets FSR upscaling and FSR frame generation. DLSS 5 on AMD is extra:"
+    Say "  experimental, costs fps, tested on Linux with an RX 9070 XT, NOT tested on Windows yet."
+    $AmdDlss5 = $(try { (Read-Host "Add DLSS 5 for AMD (RX 6000 / 7000 / 9000)? (Y/N, Enter = no)") -match '^\s*(y|yes)\s*$' } catch { $false })
+}
+if ($Amd -and $AmdDlss5 -and $DryRun) { Say "  (dry run: would unpack STEP 8 and build the DLSS 5 model)" }
+if ($Amd -and $AmdDlss5 -and -not $DryRun) {
+    # Everything is unpacked and built in a temp folder first: if any of it fails, the normal FSR install goes on.
+    $s8 = Step-Dir 'STEP 8'; $s6 = Step-Dir 'STEP 6'; $dx = "$anomaly\bin\dxgi.dll"
+    $tmp8 = "$env:TEMP\slopray_amd_$PID"
+    try {
+        if (-not $s8 -or -not $s6) { throw "STEP 6 or STEP 8 folder missing from this pack" }
+        if ((Test-Path -LiteralPath $dx) -and (Get-Item -LiteralPath $dx).VersionInfo.OriginalFilename -ne 'OptiScaler.dll' -and -not (Test-Ours $sr 'Anomaly\bin\dxgi.dll' (Get-Sha $dx))) {
+            throw "Anomaly\bin\dxgi.dll is another program (ReShade?). Remove it and run again"
+        }
+        Say "  unpacking and building the DLSS 5 model, about a minute..."
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        foreach ($z in 'AMDNR-v*.zip', 'AMDNR-Mochi-*.zip') {
+            $zip = Get-ChildItem -LiteralPath $s8.FullName -Filter $z | Select-Object -First 1
+            if (-not $zip) { throw "$z missing from STEP 8" }
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, "$tmp8\$($z.Substring(0, 7))")
+        }
+        $out8 = "$tmp8\bin"
+        [void][IO.Directory]::CreateDirectory($out8)
+        # the files Jundolla's tested setup uses; the rest of the two zips stays in the pack
+        Move-Item -LiteralPath "$tmp8\AMDNR-v\OptiScaler.dll" "$out8\dxgi.dll"
+        foreach ($f in 'AMDNRFinalImageFlow.dll', 'OptiScaler') { Move-Item -LiteralPath "$tmp8\AMDNR-v\$f" "$out8\$f" }
+        foreach ($f in 'MochizukiNrRuntime.dll', 'dlssnr-amd') { Move-Item -LiteralPath "$tmp8\AMDNR-M\$f" "$out8\$f" }
+        Copy-Item -LiteralPath "$($s8.FullName)\OptiScaler_AMD_Windows.ini" "$out8\OptiScaler.ini"
+        # Mochi's own tool reads the model out of the NVIDIA file; only the exact tested result is used
+        $tool8 = Start-Process -FilePath "$tmp8\AMDNR-M\model-tools\dlssnr_extract_model.exe" -NoNewWindow -Wait -PassThru `
+            -ArgumentList "`"$($s6.FullName)\nvngx_dlssnr.dll`" `"$out8\dlssnr-amd`"" -RedirectStandardOutput "$tmp8\model.log" -RedirectStandardError "$tmp8\model.err"
+        foreach ($l in Get-Content -LiteralPath "$($s8.FullName)\model.sha256") {
+            $h, $f = $l.Trim() -split '\s+', 2
+            if (-not (Test-Path -LiteralPath "$out8\dlssnr-amd\$f") -or (Get-Sha "$out8\dlssnr-amd\$f") -ne $h) {
+                throw "the model $f was not built correctly (exit code $($tool8.ExitCode)); an antivirus may have blocked dlssnr_extract_model.exe"
+            }
+        }
+        $amdStage = $out8
+        Add-Set "AMD DLSS 5" $out8 "Anomaly\bin"
+        Good "AMD DLSS 5 ready: model built and checked"
+    } catch {
+        $AmdDlss5 = $false
+        $amdMsg = "DLSS 5 for AMD was NOT added: $($_.Exception.Message). FSR is installed as normal."
+        Warn $amdMsg; $todo.Add($amdMsg)
+        try { [IO.Directory]::Delete($tmp8, $true) } catch { }
+    }
+}
+if ($amdStage) {
+    $optiNote = "DLSS 5 for AMD (AMDNR + Mochi): installed in Anomaly\bin, experimental (INS opens its menu in game)"
+} elseif (-not $doOpti) {
     Say "  not needed on this GPU (RTX 50 has 3x/4x built in; other GPUs use FSR)."
     $optiNote = "OptiScaler: not installed, not needed on this GPU ($gpu)"
+    if (Test-Ours $sr 'Anomaly\bin\dxgi.dll' $(if (Test-Path -LiteralPath "$anomaly\bin\dxgi.dll") { Get-Sha "$anomaly\bin\dxgi.dll" } else { '' })) {
+        $optiNote = "OptiScaler / DLSS 5 from an earlier install is still in Anomaly\bin. To remove it, run UNINSTALL, then this installer again"
+        Warn $optiNote
+    }
 } else {
     $s6 = Step-Dir 'STEP 6'
     $existing = "$anomaly\bin\dxgi.dll"
@@ -283,30 +373,15 @@ if (-not $doOpti) {
         Warn "No frame gen unlock: on RTX 20/30 the game menu will show no DLSS frame gen."
         $ok = $false
     }
-    # STEP 6 holds the default F5 version; another version is a folder "F5 <version>" inside
-    # it with only the files that differ (dxgi.dll, its ini, ...). -OptiScaler picks it.
-    $s6v = $null
-    if ($ok -and $OptiScaler -ne $OptiDefault) {
-        $s6v = Get-ChildItem -LiteralPath $s6.FullName -Directory | Where-Object { $_.Name -eq "F5 $OptiScaler" } | Select-Object -First 1
-        if (-not $s6v) { Bad "OptiScaler $OptiScaler is not in this pack (STEP 6\F5 $OptiScaler missing)"; $ok = $false }
-    }
     if ($ok) {
-        # licences stay in the pack, not in the game folder; the version folders are overlays
-        $skip = @('README.md', 'TROUBLESHOOTING.md', 'LICENSE', 'Licenses\*', 'F5 *\*')
+        # licences stay in the pack, not in the game folder
+        $skip = @('README.md', 'TROUBLESHOOTING.md', 'LICENSE', 'Licenses\*')
         if (-not $Dlss5) { $skip += 'nvngx_dlssnr.dll' }   # 276 MB NR model, DLSS 5 only
         if ($Dlss5) { $skip += 'OptiScaler.ini'; $optiIni = "$($s6.FullName)\OptiScaler.ini" }   # edited copy added below
         Add-Set "OptiScaler" $s6.FullName "Anomaly\bin" $skip
-        if ($s6v) {
-            foreach ($p in $place) {
-                if ($p.Set -ne 'OptiScaler') { continue }
-                $o = "$($s6v.FullName)\$($p.Rel.Substring('Anomaly\bin\'.Length))"
-                if (Test-Path -LiteralPath $o -PathType Leaf) { $p.Src = $o }
-            }
-            if ($optiIni -and (Test-Path -LiteralPath "$($s6v.FullName)\OptiScaler.ini")) { $optiIni = "$($s6v.FullName)\OptiScaler.ini" }
-        }
-        Good "OptiScaler F5 $OptiScaler$(if ($OptiScaler -eq $OptiDefault) { ' (default)' })"
+        Good "OptiScaler F5 $OptiVersion"
         if ($needsUnlk) { Good "frame gen unlock will be ready: pick DLSS 2x/3x/4x in Settings > Video > Basic" }
-        $optiNote = "OptiScaler F5 $($OptiScaler): installed in Anomaly\bin (INS opens its menu in game)" + $(if ($Dlss5) { ", DLSS 5 on" } else { "" })
+        $optiNote = "OptiScaler F5 $($OptiVersion): installed in Anomaly\bin (INS opens its menu in game)" + $(if ($Dlss5) { ", DLSS 5 on" } else { "" })
     }
 }
 
@@ -470,6 +545,217 @@ function Install-GlossyAddon ($name) {
     $script:installed.Add($name)
 }
 
+# Mods this pack replaces: unticked in section 7, and never read as the player's shaders below.
+$conflicts = @(
+    'BODYCAM - PiP & 3DSS COMPATIBILITY PATCH*', 'Bodycam API Shim*',
+    'DLSS FSR3 Compatibility Patch*', 'DLSS / FSR3 Compatibility Patch*', 'DLSS Compatibility*',
+    'dlss binaries*compatibility*', 'dlss-binaries*', 'DLSS-FSR3 Compat Patch remerged - *',
+    'Bodycam 0.3 DLSS Shader Merge - *',   # not the 3DSS zoom fix: GAMMA's 3DSS 4.x still needs it (STEP 3 add-on, v0.7.4)
+    'Bodycam Scope Effects Guard - *',   # old list-based guard; mod 6 replaces it (both drive scope_effects_enable)
+    '3 - DLSS-FSR3 Compat Patch (m1RAGE5)', '5 - DX12 Frame Gen menu',
+    'Bodycam-GAMMA-Patch*', 'Bodycam-Grass-Optimisation*',
+    'Bodycam GAMMA Patch*',                                 # the player's own MO2/FOMOD install of the patch (pack mod 1 = 2.1.1)
+    'Marsh School Chair Physics Fix*',                      # Bling's fix installed by hand; the pack add-on is the same files
+    '3 - DLSS-FSR3 Compat Patch remerged (*',               # v0.5.0/v0.5.1 mod 3 (0.71); current one is skipped above
+    'Add-on - Glossy Puddles Overhaul users (*',            # manual Glossy zips; the installer builds its own
+    'Add-on - Glossy (*',                                   # the same zips, short names from v0.7.1 (path length)
+    'Native Upscaling Binaries Compatibility Patch*',       # brodrigz 0.72+ raw patch: reverts our shaders
+    'Trohm Slop Fixes*',                                    # Trohm's own test build (v0.8.0 has it: pack mod 8 + the shader add-on)
+    '1 - Bodycam-GAMMA-Patch-1.1.0', '2 - Bodycam-Grass-Optimisation-4.1.0'
+)
+# --- GPU Blood: built from the player's own body shaders (v0.8.0, Trohm) -----
+# The body's deferred shaders draw the wounds. Every Screen Space Shaders / Atmospherics build ships its own
+# copy of them, so the few lines are added to the player's files. The pixel shader gets the bind-pose position
+# through RDrops (TEXCOORD7), which only the HUD shaders use otherwise. Null = unknown layout: then no file is
+# changed and the engine keeps drawing the old blood (CKinematics::SupportsGpuWounds).
+# Tools\shader_compat runs the code between these two markers, so the matrix tests what ships.
+# <gpu-blood-patcher>
+$gpuBloodPs = 'deffer_base_bump.ps', 'deffer_base_aref_bump.ps', 'deffer_base_flat.ps', 'deffer_base_aref_flat.ps'
+$gpuBloodHq = 'deffer_base_bump-hq.ps', 'deffer_base_aref_bump-hq.ps'     # only patched where they are not a plain #include
+$gpuBloodVs = 'deffer_model_bump.vs', 'deffer_model_flat.vs'
+function Add-GpuBloodInclude ($text, $eol) {
+    $inc = [regex]::Matches($text, '(?m)^[ \t]*#include[ \t]+"(?:sload|screenspace_mvectors)\.h"[^\r\n]*')
+    if ($inc.Count -eq 0) { return $null }
+    $m = $inc[$inc.Count - 1]
+    return $text.Insert($m.Index + $m.Length, "$eol#include `"gpu_blood_wounds.h`"")
+}
+function Add-GpuBlood ($name, $text) {
+    if ($text -match 'gpu_blood_wounds\.h|\bbind_data\b') { return $text }      # already has it
+    $eol = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    if ($name -like '*.vs') {
+        $main = [regex]'\b_main[ \t]*\([ \t]*v_model[ \t]+I[ \t]*\)'
+        $out  = [regex]'(?m)^([ \t]*)(v2p_bumped|v2p_flat)([ \t]+)O[ \t]*;'
+        $stat = [regex]'\breturn[ \t]+_main[ \t]*\([ \t]*v[ \t]*\)[ \t]*;'
+        $skin = [regex]'\breturn[ \t]+_main[ \t]*\([ \t]*(skinning_[0-4][ \t]*\([ \t]*v[ \t]*\))[ \t]*\)[ \t]*;'
+        if ($main.Matches($text).Count -ne 1 -or $out.Matches($text).Count -ne 1 -or
+            $stat.Matches($text).Count -ne 1 -or $skin.Matches($text).Count -ne 5) { return $null }
+        $text = $main.Replace($text, '_main( v_model I, float4 bind_data )')
+        $text = $out.Replace($text, "`$1`$2`$3O = (`$2)0;$eol`$1O.RDrops = bind_data; // GPU Blood: bind-pose position")
+        $text = $stat.Replace($text, 'return _main(v, float4(0, 0, 0, 0));')
+        return $skin.Replace($text, 'return _main($1, float4(u_position(v.P).xyz, 1));')
+    }
+    if ($name -like '*_flat.ps') {
+        $at    = [regex]'(?m)^([ \t]*)float[ \t]+ms[ \t]*=[ \t]*xmaterial[ \t]*;'
+        $gloss = [regex]'(\bfloat4[ \t]*\([ \t]*D\.rgb[ \t]*,[ \t]*)def_gloss\b'
+        if ($at.Matches($text).Count -ne 1 -or $gloss.Matches($text).Count -lt 1) { return $null }
+        $text = $gloss.Replace($text, '${1}wound_gloss')
+        $text = $at.Replace($text, "`$1float wound_gloss = def_gloss;$eol`$1apply_gpu_blood_wounds_flat(I.RDrops, D.rgb, wound_gloss);$eol`$0")
+        return Add-GpuBloodInclude $text $eol
+    }
+    $at = [regex]'(?m)^([ \t]*)float3[ \t]+Ne[ \t]*=[ \t]*mul[ \t]*\('
+    if ($at.Matches($text).Count -ne 1 -or $text -notmatch '\bsurface_bumped[ \t]+S\b') { return $null }
+    # Atmospherics PBR: blood is neither metal nor cloth
+    $text = [regex]::Replace($text, '(?m)^.*\batmos_world_encode_pbr[ \t]*\(.*$', [Text.RegularExpressions.MatchEvaluator]{ param($m)
+        $m.Value -replace '\bS\.(metal|cloth)\b', '(S.$1 * wound_damp)' })
+    $text = $at.Replace($text, "`$1float wound_damp = 1.0f - 0.85f * apply_gpu_blood_wounds_view(I.RDrops, I.position.xyz, S.base.xyz, S.gloss, S.normal);$eol`$0")
+    return Add-GpuBloodInclude $text $eol
+}
+# $read: file name -> text of the file MO2 uses, or $null. Returns name -> new text, or $null when any part does not fit
+# (all or nothing: a half patched body would show wounds on some parts only).
+function Get-GpuBloodFiles ([scriptblock]$read) {
+    $r = [ordered]@{}
+    foreach ($n in $gpuBloodPs + $gpuBloodVs) {
+        $t = & $read $n
+        if ($null -eq $t) { return $null }
+        $p = Add-GpuBlood $n $t
+        if (-not $p) { return $null }
+        $r[$n] = $p
+    }
+    foreach ($n in $gpuBloodHq) {
+        $t = & $read $n
+        if ($null -eq $t -or $t -match '#include[ \t]+"deffer_base_(aref_)?bump\.ps"') { continue }
+        $p = Add-GpuBlood $n $t
+        if (-not $p) { return $null }
+        $r[$n] = $p
+    }
+    return $r
+}
+# Trohm's whole-file shader and script fixes, each made from one exact original: used only when the file MO2
+# uses is that original (SHA-256 of the text without CR), so a different version is never replaced.
+$trohmBases = [ordered]@{
+    'shaders\r3\effects_wallmark.ps' = 'c48b5384a04e77f163eb4b1fe31913f44162ed5a61e748b7b61473db7747daee'
+    'shaders\r3\effects_wallmark_blood.ps' = 'cc703833e11126fa624c677ceaf1c9560a9d135ea2df79d91925372f60af6b2b'
+    'shaders\r3\effects_wallmark_blood.s' = '48130d07a8af68e361abfd1a171fdc99b6e7aec56be95505a45e6eaba2bd478c'
+    'shaders\r3\depth_of_field.ps' = '76d4523c393bb3878ce8ccba61e5c36b70456899b632c471438f33410da9c9b2', '44f30b87b2b79cd27200ff81e64f67dad635a1ef79ddcaf39b030c7e4824d851'
+    'shaders\r3\pp_blur.ps' = '8bd054e17dabe1db5b33bcf88fb606422c59f6549a22c9242c9f1188af32c2ca', '20bc2344f8900f9c5ac2606f99d9317b2a0489119c65c0d6d91e320f1ab37349'
+    'shaders\r3\nightvision_gen_1.ps' = 'f0d22cae20e3aa18eb531582f73a10c1ab6133c40672fca78e63653925777f68'
+    'shaders\r3\nightvision_gen_2.ps' = '35064c4a2417b09f1b5d6e4c2d5d81b57b2a741a0fd15e3f63231bdaf935307c'
+    'shaders\r3\nightvision_gen_3.ps' = 'ad5f6b684c05c9f603ffda7894d470e50dfd14a9d3dfe40ada0d284de9b35eb5'
+    'scripts\z_3dss_thermal_battery.script' = '23a235052f30f524ca9f6ab21fe83b733de176fbb5cc48461c7569789bfd6dd6'
+}
+# Reload animations skipped with Mags Reloaded + Lower Weapon Sprint + Oleh's Fluid Draw + Dynamic Reload Speeds
+# (v0.8.0, FixAnimations; its Lower Weapon Sprint part is in Add-on - Sprint): each script is that mod's own file with a few lines added, so it is used only where the
+# player has that mod in that version.
+$reloadFixName  = 'Add-on - Reload Animation Fix'
+$reloadFixBases = [ordered]@{
+    'scripts\oleh_fluid_weapon_draw_reload.script' = '7c1b09a5235251c1faa856673ab255e32da59ba4ff6d1ad4df981528a09fd5c9'
+    'scripts\ver_dynamic_reload_speeds.script'     = '16312488c4789ae1414ed164d22a974fc245aff7ebc1bb716f5fe2b096a638b1'     # 1.1
+}
+function Get-TextSha ($text) {
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($h.ComputeHash([Text.Encoding]::GetEncoding(28591).GetBytes($text.Replace("`r", ''))) | ForEach-Object { $_.ToString('x2') }) }
+    finally { $h.Dispose() }
+}
+# </gpu-blood-patcher>
+# text of the copy MO2 will use after this install: this pack's mods first (highest is last in $modPlan), then the
+# player's. Skips mods about to be unticked and xTrohm Blood Decals, whose body shaders fit one setup only.
+function Get-PlannedText ($rel) {
+    for ($i = $modPlan.Count - 1; $i -ge 0; $i--) {
+        $m = $modPlan[$i]
+        if (-not $m.Zip -or $m.Name -like $optionalPattern) { continue }
+        if ($m.Only) {
+            if ($m.Files.Contains($rel)) { return $m.Files[$rel] }
+            if (-not $m.Only[$rel]) { continue }
+        }
+        $z = [IO.Compression.ZipFile]::OpenRead($m.Zip)
+        try {
+            $en = $z.Entries | Where-Object { $_.FullName.Replace('/', '\') -eq $rel } | Select-Object -First 1
+            if ($en) { $sr2 = New-Object IO.StreamReader ($en.Open(), $latin1); try { return $sr2.ReadToEnd() } finally { $sr2.Dispose() } }
+        } finally { $z.Dispose() }
+    }
+    $names = if ($modlist) { $lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } }
+             else { Get-ChildItem -LiteralPath $modsDir -Directory -ErrorAction SilentlyContinue | ForEach-Object Name }
+    foreach ($n in $names) {
+        if ((Is-PackMod $n) -or $dropNames.ContainsKey($n) -or $n -like 'xTrohm*' -or ($conflicts | Where-Object { $n -like $_ })) { continue }
+        if (Test-Path -LiteralPath "$modsDir\$n\$rel") { return [IO.File]::ReadAllText("$modsDir\$n\$rel", $latin1) }
+    }
+    return $null
+}
+$latin1 = [Text.Encoding]::GetEncoding(28591)     # every byte survives read + write
+$bloodFiles = [ordered]@{}; $trohmZip = $null; $reloadFixZip = $null
+# the files of $bases whose original is the one in use
+function Get-FittingFiles ($bases) {
+    $keep = @{}
+    foreach ($rel in $bases.Keys) {
+        $t = Get-PlannedText "gamedata\$rel"
+        if ($null -ne $t -and (Get-TextSha $t) -in $bases[$rel]) { $keep["gamedata\$rel"] = $true }
+    }
+    return $keep
+}
+function Read-ZipText ($zip, $rel) {
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $en = $z.Entries | Where-Object { $_.FullName.Replace('/', '\') -eq $rel } | Select-Object -First 1
+        if (-not $en) { return $null }
+        $r = New-Object IO.StreamReader ($en.Open(), $latin1); try { return $r.ReadToEnd() } finally { $r.Dispose() }
+    } finally { $z.Dispose() }
+}
+function Get-RawSha ($text) {
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { return -join ($h.ComputeHash($latin1.GetBytes($text)) | ForEach-Object { $_.ToString('x2') }) } finally { $h.Dispose() }
+}
+# a mod made of other mods' files: only the files whose original is in use ($patchAddons)
+function Install-PatchAddon ($name, $zip, $bases) {
+    $keep = @{}; $files = [ordered]@{}; $other = @()
+    foreach ($rel in $bases.Keys) {
+        $t = Get-PlannedText "gamedata\$rel"
+        if ($null -eq $t) { continue }
+        $sha = Get-TextSha $t
+        if ($sha -notin $bases[$rel] -and (Get-RawSha $t).Substring(0, 16) -notin $bases[$rel]) { $other += Split-Path $rel -Leaf; continue }
+        $own = Read-ZipText $zip "versions\$($sha.Substring(0, 16))\gamedata\$rel"
+        if ($null -ne $own) { $files["gamedata\$rel"] = $own } else { $keep["gamedata\$rel"] = $true }
+    }
+    # Tactical Compass: the two scripts call each other
+    $pair = 'gamedata\scripts\markers.script', 'gamedata\scripts\markers_utils.script'
+    if (@($pair | Where-Object { $keep[$_] }).Count -eq 1) { foreach ($p in $pair) { $keep.Remove($p) } }
+    if ($other.Count) { Say "  $name`: your $($other -join ', ') is another version, yours is kept" }
+    $n = $keep.Count + $files.Count
+    if (-not $n) {
+        Say "  skipped $name (you don't use the mods it is for, or not the versions it was made for)"
+        if (Test-Path -LiteralPath "$modsDir\$name") { $dropNames[$name] = $false }
+        return
+    }
+    if (-not $keep.Count) { $keep['none'] = $false }     # an empty table would count as "all files"
+    $script:modPlan.Add(@{ Name = $name; Zip = $zip; Only = $keep; Files = $files })
+    Good "$name ($n of $($bases.Count) files fit your mods)"
+    $script:installed.Add($name)
+}
+function Install-ReloadFixAddon ($name, $zip) {
+    $keep = Get-FittingFiles $reloadFixBases
+    if (-not $keep.Count) {
+        Say "  skipped $name (you don't use the mods it fixes, or not the versions it was made for)"
+        if (Test-Path -LiteralPath "$modsDir\$name") { $dropNames[$name] = $false }
+        return
+    }
+    $script:modPlan.Add(@{ Name = $name; Zip = $zip; Only = $keep; Files = @{} })
+    Good "$name ($($keep.Count) of $($reloadFixBases.Count) scripts fit your mods)"
+    $script:installed.Add($name)
+}
+function Install-TrohmAddon ($name, $zip) {
+    $keep = Get-FittingFiles $trohmBases
+    $built = Get-GpuBloodFiles { param($n) Get-PlannedText "gamedata\shaders\r3\$n" }
+    if ($built) { foreach ($n in $built.Keys) { $script:bloodFiles["gamedata\shaders\r3\$n"] = $built[$n] } }
+    if (-not $built -and -not $keep.Count) {
+        Say "  skipped $name (your shaders are not a version it knows: the engine keeps the old blood)"
+        if (Test-Path -LiteralPath "$modsDir\$name") { $dropNames[$name] = $false }
+        return
+    }
+    $script:modPlan.Add(@{ Name = $name; Zip = $zip; Only = $keep; Files = $bloodFiles })
+    $what = if ($built) { 'GPU Blood added to your body shaders' } else { 'your body shaders are not a version it knows: the engine keeps the old blood' }
+    Good "$name ($what; $($keep.Count) of $($trohmBases.Count) shader fixes fit your files)"
+    $script:installed.Add($name)
+}
+
 # --- 5b. Shader setup: which SSS, Atmospherics and Glossy MO2 uses (v0.7.8) ----------------------
 # Two setups are supported (installer/CONTEXT.md "Shader setup"):
 #   A = Screen Space Shaders 24 + Atmospherics RC8.3 (or none): what G.A.M.M.A. ships since 2026-12
@@ -480,9 +766,10 @@ function Install-GlossyAddon ($name) {
 # change. A version Slop-Ray was not tested with is treated as its family, with a note naming it.
 $shaderMarkers = @{   # SHA-256 of one marker file per tested build
     'd175339ed0503e2aa140732665a154d414fa6cc4f616480d47cbde2b708d9b8d' = 'Atmospherics 2.69 RC8.3 (SSS24)'
+    '7c61b1040ecb5075bd8c4473978a4f1492761d833218259354a4649229229fbb' = 'Atmospherics 2.69 RC8.3 (SSS24) Hotfix 1'
     'eff9bba2f53047bc753965d8db7d7a6f463dfff893283616bd99ad6f7ebe9c52' = 'Atmospherics 2.69 RC8.2'
     '03b5140ffb55824839d5131e8d5cd7f9d9f65856eb2a3536f7476105938da00c' = 'Atmospherics 2.69 RC8 Hotfix 4'
-    '4e9e610c2fd0dfe84d8c79ce8afc89b45f0de4465d510a9e73e5ad04de4a5aff' = 'Screen Space Shaders 24 Hotfix 1'
+    '4e9e610c2fd0dfe84d8c79ce8afc89b45f0de4465d510a9e73e5ad04de4a5aff' = 'Screen Space Shaders 24 (Hotfix 1 or 2)'
     '5a0732bd2277256f20ccbd799b7e1ecaca97afd6d711411fff619821763e704c' = 'Screen Space Shaders 23.5'
 }
 $ssr235 = 'float4 gloss, inout float4 color, float HudMask, inout float2 noise'   # how 23.5 declares SSR
@@ -579,6 +866,8 @@ $tickNames = @{}; $dropNames = @{}
 # streaming budget.
 $texPattern = '7 - Tex Residency Classes*'
 $texResMigrate = $false
+# v0.8.0: shipped unticked, the player's own choice after that
+$optionalPattern = '9 - xTrohm Blood Decals*'
 # v0.7.7: Steam Audio is off by default. A mod with baked level data in gamedata\steam_audio (Bodycam's
 # "Steam Audio Cache", downloaded separately) makes the engine switch it on by itself at the first level
 # (snd_steam_audio_auto), and it costs FPS in big levels (Jupiter). Unticked once per install (the record
@@ -655,35 +944,44 @@ else {
         Warn $oddMsg
         $todo.Add($oddMsg)
     }
-    # Bodycam GAMMA Patch 2.1.1 options (v0.7.7): the patch's FOMOD says "tick every mod you have enabled":
-    # each option is that mod's file patched for the Bodycam engine, and installing it without the mod brings
-    # that mod's script back. Found by GAMMA's mod folder name, not by file: several share a file name with
-    # unrelated mods (actor_effects, perk_based_artefacts, vks_custom, depth_of_field). Lowest priority of the
-    # add-ons, so the Better Beef's NVGs add-on still beats the SSS 23 one (depth_of_field.ps).
-    $patchOpts = [ordered]@{
-        "Add-on - Patch FDDA Redone"         = @('*FDDA Redone*')
-        "Add-on - Patch Beef's NVG"          = @("*Beef*NVG*")
-        "Add-on - Patch Weapon Inertia"      = @('*Weapon Inertia Expanded*')
-        "Add-on - Patch Camera Reanimation"  = @('*Camera Reanimation*')
-        "Add-on - Patch Lower Weapon Sprint" = @('*Lower*Sprint*', '410- 3DSS for GAMMA*')
-        "Add-on - Patch SVU Reanimation"     = @('*SVU Reanimation*')
-        "Add-on - Patch VSSK Reanimation"    = @('*VSSK Reanimation*', '*Winchester 1892*')
-        "Add-on - Patch 3D PDA Animations"   = @('*3D PDA and Headlamp*')
-        "Add-on - Patch Artefacts Reinvention" = @('*Artefacts Reinvention*')
-        "Add-on - Patch Guards Spawner"      = @('*Guards Spawner*')
-        "Add-on - Patch Tactical Compass"    = @('*Tactical Compass*')
-        "Add-on - Patch Oleh MovementSFX"    = @("*Oleh*MovementSFX*")
-        "Add-on - Patch Audio Expansion"     = @('*Audio Expansion*')
-        "Add-on - Patch Boomsticks"          = @('*Boomsticks*Sharpsticks*')
-        "Add-on - Patch SSS 23"              = @('*Screen Space Shaders 23*')
-        "Add-on - Patch Doom Inspect"        = @('*Doom-like weapon inspection*')
-        "Add-on - Patch Fast Pistol Swap"    = @('*Fast Pistol Swap*')
+    # The Bodycam GAMMA Patch 2.1.1 options worth having (v0.8.0): 10 of its 17, in 5 mods. Each file is a mod's own
+    # script or shader with a few lines changed, so on another version it would undo that mod's later changes (v0.7.x
+    # shipped footsteps for a May 2026 script: silent steps, red console errors). A file is used only while the copy MO2
+    # uses is an original listed here: SHA-256 without CR, or 16 characters of the plain file's. A second original
+    # that needs its own copy has it in the zip under versions\<first 16>.
+    # Lowest priority of the add-ons, so Better Beef's NVGs and Trohm's still win.
+    $patchAddons = [ordered]@{
+        "Add-on - Script Performance" = [ordered]@{
+            'scripts\guards_spawner.script'            = @('50fc0cffea7d4787329dfacfa71ffa141e4d20bde5d2e7ff6e2e675bba71b555')     # 2026-05-05
+            'scripts\markers.script'                   = @('2809f25251de5b8b')     # Tactical Compass 420
+            'scripts\markers_utils.script'             = @('62720b0d8ce5829a')
+            'scripts\perk_based_artefacts.script'      = @('ea7b3b9e6b08a54d8585f642d98afe94c33b1cb41a8a06d63e1bc8f1bf89fa7c',     # 2026-12-13
+                                                           'cb333d2eb55b9ac774d806215c0a7c91d3e747ee2ba26881f8e530eaf455fef0')     # 2025-05-09
+        }
+        "Add-on - Hand Animations" = [ordered]@{
+            'scripts\lam2.script'                      = @('664aa528a9f4f68a3f4e551f6e3b90ab66bcbb57fb241fd4cacb7ddb799c2536')
+            'scripts\z_beefs_nvgs.script'              = @('b768e880d8f3662915043ae2c00312b6e0529d699b36e4a62a61630496867d16')     # FDDA Redone's copy, not Beef's own: it calls lam2
+            'scripts\actor_effects.script'             = @('bdf10380980a07e25016f96df3e5190a4b1296c2da61766bd64ac000837c7650',     # 2026-12-05
+                                                           '798310bf27d3c1b2b3bba3dde0e818ff99818fb42a656a8586f2b392e020f53c')     # 2022-11-30
+        }
+        "Add-on - Sprint" = [ordered]@{
+            'scripts\lower_weapon_sprint.script'       = @('c26655639f19a9f997c09acb4783991d4047fb9fa58827b928e1358f180a19fd',     # 3DSS before 5.07
+                                                           '2a3a74b36af2f40bea8523142dd4d774e4d1a69ec73de384f5515c8a2c3dddb3',
+                                                           'f4d1cbd1d104665fccdccbb345f7e2d2dde3ea9d9d6941b1e9f8634d9ba0fb53',     # 3DSS 5.07
+                                                           '2b5fe5a75c32d496fffb1ebd73fa3ed593a9bbb5ecd2b0d117070ba838301fb2',     # mod 467, 2026-05-15
+                                                           '2c95864dcc63508207db57c9f3e89a44f56a28e5c5d39a4613466b33d67c1d4d')     # mod 467, 2026-08-26
+        }
+        "Add-on - Landing and Aiming" = [ordered]@{
+            'scripts\liz_inertia_expanded.script'      = @('5c8118d98489385e41066174ba28e50fb52f053f35ccc05b130867719d964761')
+            'scripts\liz_inertia_expanded_mcm.script'  = @('45cc72f2b288b54be5492f0c84f882f60543e58298faa4f11ba8915fe08d54f1')
+            'scripts\camera_reanim_project.script'     = @('b7e827055ad0c9201568145bfa8761ef1e3799c77d9dd46cb11c0ae0dce088d4',     # 2026-09-08
+                                                           '180dba216d10c68cfe3745f3e530ac492b9a8320df309e18874aef2ea264135b')     # 2025-08-04
+        }
+        "Add-on - SSS 23 Scope Focus" = [ordered]@{
+            'shaders\r3\depth_of_field.ps'             = @('44f30b87b2b79cd27200ff81e64f67dad635a1ef79ddcaf39b030c7e4824d851',     # SSS 23
+                                                           '76d4523c393bb3878ce8ccba61e5c36b70456899b632c471438f33410da9c9b2')     # Atmospherics
+        }
     }
-    # Oleh's footstep script calls oleh_sound_utils.get_outfit_params; Dark Signal Amplified Footsteps
-    # (v5) replaces oleh_sound_utils without it, so with Dark Signal winning the option crashes on a step.
-    $olehUtils = 'gamedata\scripts\oleh_sound_utils.script'
-    $olehWinner = Get-WinningMod $olehUtils
-    $olehOk = -not $olehWinner -or (Select-String -LiteralPath "$modsDir\$olehWinner\$olehUtils" -Pattern 'get_outfit_params' -SimpleMatch -Quiet)
     $addonsRest = [ordered]@{
         # SSS 23 ssfx_il/ssfx_sss_ext + grass fallback + DLSS history fix. ONLY without RC7:
         # RC7 ships its own for every IL/SSR option ("IL Atmospherics", "SSR - Atmospherics"),
@@ -691,6 +989,8 @@ else {
         "Add-on - stock Atmospherics (no RC7)"   = $null
         "Add-on - Atmospherics RC7 users"        = "*Atmospherics*RC7*"
         "Add-on - Atmospherics RC8.2 users"      = $null
+        # only the separate download: it has its own callbacks_gameobject.script. The one GAMMA ships since 2026-11
+        # ("Jack Harris's Anti Lag") has not, and shares no file with this pack
         "Add-on - Anti-Lag for GAMMA users"      = "Anti_Lag_for_GAMMA*"
         "Add-on - Better Beef's NVGs users"      = "*Better Beef's NVGs*"
         "Add-on - Silencer Overheat RC8.1+ users" = $null
@@ -706,9 +1006,12 @@ else {
         # bus functions, its shaders include s3ds_exposure.h. On 3DSS 5.02 (what v0.7.6 told players to use)
         # the game crashes at start without these 3DSS 5.05 files + the no-bus shim.
         "Add-on - 3DSS 5.02 helpers"             = $null
+        "Add-on - Reload Animation Fix"          = $null
+        # last = highest: it is built from the files the mods below it leave in use
+        "Add-on - Trohm Blood and Shader Fixes"  = $null
     }
     $addons = [ordered]@{}
-    foreach ($k in $patchOpts.Keys) { $addons[$k] = $null }
+    foreach ($k in $patchAddons.Keys) { $addons[$k] = $null }
     foreach ($k in $addonsRest.Keys) { $addons[$k] = $addonsRest[$k] }
     # 3DSS mod by GAMMA's folder name (the player's own patch install may also hold z_3dss_shared)
     $tdssOld = @()
@@ -749,24 +1052,30 @@ else {
         if ($k -eq "Add-on - 3DSS zoom fix") { $use = $zoomBroken }
         if ($k -eq "Add-on - REDONE South chair fix") { $use = $chairBroken }
         if ($k -eq "Add-on - 3DSS 5.02 helpers") { $use = $tdssOld.Count -gt 0 }
-        if ($patchOpts.Contains($k)) {
-            $use = [bool]($patchOpts[$k] | Where-Object { Is-Enabled $_ } | Select-Object -First 1)
-            if ($use -and $k -eq "Add-on - Patch Oleh MovementSFX" -and -not $olehOk) { $use = $false }
+        if ($patchAddons.Contains($k)) {
+            if ($k -eq "Add-on - SSS 23 Scope Focus" -and -not (Is-Enabled '*Screen Space Shaders 23*')) {
+                Say "  skipped $k (only for Screen Space Shaders 23)"
+                if (Test-Path -LiteralPath "$modsDir\$k") { $dropNames[$k] = $false }
+            }
+            else { Install-PatchAddon $k $zip $patchAddons[$k] }
+            continue
         }
         # Better Beef's (not plain Beef's): its nightvision_gen_1.ps needs NVGParams from its
         # night_vision.h; without this add-on mod 3/4 win that header = shader FATAL
         if (-not $use -and $k -eq "Add-on - Better Beef's NVGs users") { $use = Is-EnabledByFileText 'gamedata\shaders\r3\nightvision_gen_1.ps' 'NVGParams' }
         if (-not $use -and $k -eq "Add-on - Glossy Puddles Overhaul users") { $use = Is-EnabledByFile 'gamedata\scripts\monkey_gloss.script' }
+        if ($k -eq "Add-on - Trohm Blood and Shader Fixes") { $trohmZip = $zip; continue }     # after 6b
+        if ($k -eq $reloadFixName) { $reloadFixZip = $zip; continue }
         if ($use) { if ($k -eq $glossyKey) { Install-GlossyAddon $k } else { Install-Mod $zip } }
         else {
             $why = if ($setup -eq 'A' -and ($k -like '*Atmospherics*' -or $k -like '*RC8.1+*')) { '(Screen Space Shaders 24 setup: its own shaders are used)' }
                    elseif ($k -like '*stock Atmospherics*') { '(Atmospherics RC7 in use)' }
                    elseif ($k -like '*Wearable Devices*' -and $wearable) { '(only for Atmospherics RC8.1 / RC8.2)' }
+                   elseif ($k -like '*Anti-Lag*' -and (Is-Enabled "Jack Harris*Anti Lag*")) { "(GAMMA's own Anti-Lag needs no patch)" }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix' -and $tdss5) { '(3DSS 5.x does not use it)' }
                    elseif ($k -eq 'Add-on - 3DSS zoom fix') { '(your 3DSS zoom script is not broken)' }
                    elseif ($k -eq 'Add-on - REDONE South chair fix' -and $chairWinner) { '(your RE:DONE South chair script is already fixed)' }
                    elseif ($k -eq 'Add-on - 3DSS 5.02 helpers') { '(your 3DSS is 5.03 or newer)' }
-                   elseif ($k -eq 'Add-on - Patch Oleh MovementSFX' -and -not $olehOk) { "('$olehWinner' replaces Oleh's sound utils; the patched footsteps need Oleh's own)" }
                    else { "(you don't use that mod)" }
             Say "  skipped $k $why"
             # from an earlier run, for a mod no longer used (e.g. back to stock Atmos): untick
@@ -786,6 +1095,8 @@ if (Test-Path -LiteralPath $modsDir) {
             $h = Get-Sha $_.FullName; $sr.Cat.Contains($h) -or ($sr.Record -and $sr.Record.files["GAMMA\mods\$($d.Name)\$($_.FullName.Substring($d.FullName.Length + 1))"])
         } | Select-Object -First 1
         if ($proof) { $leftovers += $d.Name; $dropNames[$d.Name] = $true }
+        # v0.8.0 dropped or combined these: an edited copy is left there, but must not stay on over newer scripts
+        elseif ($d.Name -like 'Add-on - Patch *') { $dropNames[$d.Name] = $false; Say "  $($d.Name): no longer used, unticked (your own files in it are left alone)" }
     }
 }
 if ($leftovers.Count) { Head "Old Slop-Ray mods to remove"; foreach ($l in $leftovers) { Say "  $l" } }
@@ -811,6 +1122,9 @@ elseif ($modlist) {
     $tickNames[$tdss.Name] = $true
     if ($extra.Count -eq 0) { Good "only '$($tdss.Name)'" }
 }
+# built last, when it is settled which mods stay ticked
+if ($reloadFixZip) { Install-ReloadFixAddon $reloadFixName $reloadFixZip }
+if ($trohmZip) { Install-TrohmAddon 'Add-on - Trohm Blood and Shader Fixes' $trohmZip }
 # v0.5.0-dev moved GAMMA's own 410 folder to GAMMA\3DSS_backup when it merged
 # 3DSS 5.02. Remember it, so the uninstaller can offer to swap it back.
 $legacy3dss = (Test-Path -LiteralPath "$gamma\3DSS_backup" -PathType Container) -and
@@ -837,8 +1151,10 @@ if ($foreignSl.Count) {
 $foreignDb0 = @()
 if ($modlist) {
     foreach ($n in @($lines | Where-Object { $_.StartsWith('+') } | ForEach-Object { $_.Substring(1) } | Where-Object { -not (Is-PackMod $_) })) {
-        $db = "$modsDir\$n\db\mods\00_modded_exes_gamedata.db0"
-        if ((Test-Path -LiteralPath $db) -and -not $sr.Cat.Contains((Get-Sha $db))) { $foreignDb0 += $n; $dropNames[$n] = $false }
+        # any name: "...gamedata.old.db0" is loaded just the same
+        $dbs = @(Get-ChildItem -LiteralPath "$modsDir\$n\db\mods" -File -ErrorAction SilentlyContinue |
+                 Where-Object { $_.Name -like '*modded_exes_gamedata*' -and $_.Extension -match '^\.x?db' })
+        if ($dbs | Where-Object { -not $sr.Cat.Contains((Get-Sha $_.FullName)) }) { $foreignDb0 += $n; $dropNames[$n] = $false }
     }
     if ($foreignDb0.Count) {
         Head "Other modded exes gamedata (must not override this engine's)"
@@ -907,22 +1223,6 @@ if ($preflight.Count) { foreach ($w in $preflight) { Warn $w } } else { Good "no
 
 # --- 7. tick + order in MO2 ---------------------------------------------
 # modlist.txt: FIRST line = HIGHEST priority (= bottom of MO2's left pane).
-$conflicts = @(
-    'BODYCAM - PiP & 3DSS COMPATIBILITY PATCH*', 'Bodycam API Shim*',
-    'DLSS FSR3 Compatibility Patch*', 'DLSS / FSR3 Compatibility Patch*', 'DLSS Compatibility*',
-    'dlss binaries*compatibility*', 'dlss-binaries*', 'DLSS-FSR3 Compat Patch remerged - *',
-    'Bodycam 0.3 DLSS Shader Merge - *',   # not the 3DSS zoom fix: GAMMA's 3DSS 4.x still needs it (STEP 3 add-on, v0.7.4)
-    'Bodycam Scope Effects Guard - *',   # old list-based guard; mod 6 replaces it (both drive scope_effects_enable)
-    '3 - DLSS-FSR3 Compat Patch (m1RAGE5)', '5 - DX12 Frame Gen menu',
-    'Bodycam-GAMMA-Patch*', 'Bodycam-Grass-Optimisation*',
-    'Bodycam GAMMA Patch*',                                 # the player's own MO2/FOMOD install of the patch (pack mod 1 = 2.1.1)
-    'Marsh School Chair Physics Fix*',                      # Bling's fix installed by hand; the pack add-on is the same files
-    '3 - DLSS-FSR3 Compat Patch remerged (*',               # v0.5.0/v0.5.1 mod 3 (0.71); current one is skipped above
-    'Add-on - Glossy Puddles Overhaul users (*',            # manual Glossy zips; the installer builds its own
-    'Add-on - Glossy (*',                                   # the same zips, short names from v0.7.1 (path length)
-    'Native Upscaling Binaries Compatibility Patch*',       # brodrigz 0.72+ raw patch: reverts our shaders
-    '1 - Bodycam-GAMMA-Patch-1.1.0', '2 - Bodycam-Grass-Optimisation-4.1.0'
-)
 function Build-Modlist {
     $ours = @{}
     foreach ($n in $installed) { $ours[$n] = $true }
@@ -949,7 +1249,7 @@ function Build-Modlist {
     $was = Get-ModlistState $lines
     for ($i = $installed.Count - 1; $i -ge 0; $i--) {
         $n = $installed[$i]; $mark = '+'
-        if ($n -like $texPattern) { $mark = '-' }
+        if ($n -like $texPattern -or ($n -like $optionalPattern -and $was[$n] -ne '+')) { $mark = '-' }
         $top += "$mark$n"
     }
     return , (@($head) + $top + $rest)
@@ -1014,14 +1314,14 @@ $want = [ordered]@{
     'r__clear_resources_on_unload' = 'on'  # ...and its textures: map-transition crashes, VRAM/RAM growth (v0.7.3)
     # PiP scope defaults (v0.7.3): the settings the release was tested and tuned with (F11 > PiP scope)
     'r__svpscope'             = '2'            # true PiP scopes on, objective lens mode
-    'r__svp_supersample'      = '1.51'         # render the scope image 1.51x, then downsample (sharper)
+    'r__svp_supersample'      = '1.2'          # render the scope image 1.2x, then downsample (sharper)
     'r__svp_scope_res'        = 'performance'  # scope resolution preset
     'r__svp_sharpen'          = '0.5'
     'r__svp_bloom'            = '0'
     'r__svp_cull_ssa'         = '0.'
     'r__svp_lens_shooter'     = '0'
     'r__svp_lod'              = '0.'
-    'r__svp_near_blur'        = '0.'
+    'r__svp_near_blur'        = '0.02'         # soft blur of the gun near the eye while aiming a PiP scope (v0.8.0, Trohm)
     'r__svp_roll_stabilize'   = '1'
     'r__svp_skip_motionblur'  = '1'
     'r__svp_skip_ssr'         = '0'
@@ -1037,9 +1337,12 @@ $ltxRel = 'Anomaly\appdata\user.ltx'
 $ltxSet = [ordered]@{}
 if (Test-Path -LiteralPath $ltx) {
     $ltxNow = [IO.File]::ReadAllLines($ltx)
+    # chosen in this run, so written even where an earlier install already set them
+    if ($amdStage) { $ltxSet['r_amd_dlss5_mode'] = 'auto'; $ltxSet['r_upscaler'] = 'fsr4' }
     foreach ($k in $want.Keys) {
         # MSAA is not a preference (the upscaler and the night vision shaders break with it):
         # it is put back off on every run. The other settings are set once.
+        if ($ltxSet.Contains($k)) { continue }
         $e = $(if ($sr.Record) { $sr.Record.keys["$ltxRel|$k"] } else { $null })
         if ($k -eq 'r3_msaa') {
             $cur = $ltxNow | Where-Object { $_ -match '^r3_msaa\s' } | Select-Object -First 1
@@ -1047,7 +1350,13 @@ if (Test-Path -LiteralPath $ltx) {
             if ("$cur".Trim() -ne "r3_msaa $($want[$k])" -or -not ($e -and $null -ne $e.written)) { $ltxSet[$k] = $want[$k] }
             continue
         }
-        if ($e -and $null -ne $e.written) { continue }
+        if ($e -and $null -ne $e.written) {
+            # v0.8.0: packs up to v0.7.9 wrote near blur 0. Replaced once, where it is still that 0 or the old
+            # engine default 1, which the new blur turns into a smear over half the scope. Other values stay.
+            if ($k -eq 'r__svp_near_blur' -and "$($e.written)" -match '^r__svp_near_blur\s+0(\.0*)?$' -and
+                ($ltxNow | Where-Object { $_ -match '^r__svp_near_blur\s+[01](\.0*)?\s*$' })) { $ltxSet[$k] = $want[$k] }
+            continue
+        }
         $ltxSet[$k] = $want[$k]
     }
 } else {
@@ -1104,6 +1413,7 @@ if ($modlist) {
 }
 if ($setup) { Say "  shaders     : setup $setup (SSS $sssFamily$(if ($atmosMod) { ", '$atmosMod'" }))" }
 if ($foreignSl.Count) { Say "  Streamline  : moves $($foreignSl.Count) loose sl.*.dll from Anomaly\bin to the backup (SSS24 guide leftovers)" }
+if ($strays.Count) { Say "  old archives: moves $($strays.Count) old cop$(if ($strays.Count -eq 1) { 'y' } else { 'ies' }) of the engine archive out of the game's db folder" }
 if ($foreignDb0.Count) { Say "  modded exes : unticks $(($foreignDb0 | ForEach-Object { "'$_'" }) -join ', ') (db0 for a different exe)" }
 if ($iniNew) { Say "  MO2 launch  : adds '$exeTitle'" }
 if ($ltxSet.Count) { Say "  user.ltx    : $(($ltxSet.Keys | ForEach-Object { "$_ $($ltxSet[$_])" }) -join ', ')" }
@@ -1158,6 +1468,10 @@ try {
         Put 'Anomaly\bin\OptiScaler.ini' $stIni
         Good "DLSS 5 switched on in OptiScaler.ini"
     }
+    if ($strays.Count) {
+        Head "Moving old copies of the engine archive out of the way"
+        foreach ($d in @(Move-StrayArchives $sr $strays)) { Good "$d -> $($sr.Dir)\recovery\$($sr.Run.Id)" }
+    }
     if ($foreignSl.Count) {
         Head "Moving the SSS24 guide's Streamline DLLs to the backup"
         $moved = 0
@@ -1177,7 +1491,19 @@ try {
     foreach ($m in $modPlan) {
         $stage = "$($sr.Run.Dir)\stage\mods\$($m.Name)"
         [void][IO.Directory]::CreateDirectory($stage)
-        if ($m.Zip) { [IO.Compression.ZipFile]::ExtractToDirectory($m.Zip, $stage) }
+        if ($m.Zip) {
+            [IO.Compression.ZipFile]::ExtractToDirectory($m.Zip, $stage)
+            if ($m.Only) {       # Trohm shader fixes: only those made from the player's version, plus the built body shaders
+                foreach ($f in @(Get-ChildItem -LiteralPath "$stage\gamedata" -Recurse -File)) {
+                    if (-not $m.Only[$f.FullName.Substring($stage.Length).TrimStart('\')]) { [IO.File]::Delete($f.FullName) }
+                }
+                foreach ($g in $m.Files.Keys) {
+                    [void][IO.Directory]::CreateDirectory((Split-Path "$stage\$g"))
+                    [IO.File]::WriteAllText("$stage\$g", $m.Files[$g], $latin1)
+                }
+                if (Test-Path -LiteralPath "$stage\versions") { [IO.Directory]::Delete("$stage\versions", $true) }
+            }
+        }
         else {
             [void][IO.Directory]::CreateDirectory("$stage\gamedata\shaders\r3")
             foreach ($g in $glossyFiles.Keys) {
@@ -1282,7 +1608,8 @@ try {
     $tool = "$($sr.Dir)\tool"
     [void][IO.Directory]::CreateDirectory($tool)
     foreach ($f in 'SlopRay.psm1', 'uninstall.ps1', 'cleanup_backups.ps1', 'catalogue.json', 'UNINSTALL - Slop-Ray Engine.bat', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') {
-        if (Test-Path -LiteralPath "$pack\$f") { Copy-Item -LiteralPath "$pack\$f" "$tool\$f" -Force }
+        $from = "$tools\$f", "$pack\$f" | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($from) { Copy-Item -LiteralPath $from "$tool\$f" -Force }
     }
     # a game on a drive root (C:\GAMMA): Windows lets a normal user make folders there, not files.
     # The same two .bat files are in .slopray\tool, so the root copies are skipped then.
@@ -1290,7 +1617,7 @@ try {
     $rootWritable = try { [IO.File]::WriteAllText($rootTest, ''); [IO.File]::Delete($rootTest); $true } catch { $false }
     if ($rootWritable) {
         foreach ($b in 'UNINSTALL - Slop-Ray Engine.bat', 'CLEAN UP BACKUPS - Slop-Ray Engine.bat') {
-            if (Test-Path -LiteralPath "$pack\$b") { Put $b "$pack\$b" -Keep }
+            if (Test-Path -LiteralPath "$tool\$b") { Put $b "$tool\$b" -Keep }
         }
         Good "'UNINSTALL - Slop-Ray Engine.bat' is in $root"
     } else {
