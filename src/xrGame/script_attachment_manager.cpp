@@ -680,6 +680,11 @@ bool script_attachment::InHudFrame() const
 	return top->m_type == eSA_HUD && (smart_cast<CActor*>(top->m_parent_object) || smart_cast<CHudItem*>(top->m_parent_object));
 }
 
+Fmatrix script_attachment::GetTransformWorld()
+{
+	return InHudFrame() ? Device.hud_frame_to_world(renderable.xform) : renderable.xform;
+}
+
 void script_attachment::ForceUpdateXFORM(bool recursive)
 {
     m_previous_matrix = XFORM();

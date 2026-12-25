@@ -611,14 +611,77 @@ void describe_legacy(PreparedQuality& selected,unsigned quality){
         f.expected=hex(i==2?profile_quality_hashes[quality]:profile_hashes[i]);}
     selected.read_plan=std::move(plan);
 }
+// GOYU: GFY Full Pack 2.0 ships reduced versions of the GFY 1.06 models: same names, bones and children, fewer
+// vertices, so no file has the profile's digest. The body data still fits such a model. Accept one whose bone count and
+// child count are the profile's and whose children lie where the profile's child map says (order included: the child
+// index picks the texture). Every other profile file keeps its exact digest, and the asset keeps the 1.06 digest as its
+// identity (VXGEAR01 / surface bindings are keyed by it).
+bool ogf_chunk(const u8* data,size_t size,u32 id,const u8*& out,size_t& out_size){
+    size_t at=0;
+    while(size-at>=8){
+        u32 type=0,bytes=0;memcpy(&type,data+at,4);memcpy(&bytes,data+at+4,4);at+=8;
+        if(bytes>size-at)return false;
+        if(type==id){out=data+at;out_size=bytes;return true;}
+        at+=bytes;
+    }
+    return false;
+}
+const char* model_shape_mismatch(const std::vector<u8>& ogf,const gfy_live::AssetInput& input,float& worst){
+    worst=1.f;
+    const u8 *kids=nullptr,*names=nullptr;size_t kids_size=0,names_size=0;
+    if(!ogf_chunk(ogf.data(),ogf.size(),9,kids,kids_size)||!ogf_chunk(ogf.data(),ogf.size(),13,names,names_size)||names_size<4)return "model_chunks";
+    const auto& g=input.source_geometry;const auto& m=input.source_children;
+    if(g.size()<20||m.size()<12||memcmp(m.data(),"VXCHLD01",8)||(memcmp(g.data(),"VXHEAD01",8)&&memcmp(g.data(),"VXHEAD02",8)))return "profile_format";
+    u32 nv=0,nf=0,nb=0,mapped=0,bones=0;
+    memcpy(&nv,g.data()+8,4);memcpy(&nf,g.data()+12,4);memcpy(&nb,g.data()+16,4);memcpy(&mapped,m.data()+8,4);memcpy(&bones,names,4);
+    constexpr size_t vertex=44,face=12,row=6;
+    if(!nv||!nf||nv>300000||nf>600000||mapped!=nf||g.size()!=20+vertex*nv+face*nf||m.size()!=12+row*nf)return "profile_size";
+    if(bones!=nb)return "bone_count";
+    u32 count=0;const u8* unused=nullptr;size_t unused_size=0;
+    while(count<=input.original_child_count&&ogf_chunk(kids,kids_size,count,unused,unused_size))++count;
+    if(count!=input.original_child_count)return "child_count";
+    std::vector<std::vector<u32>> faces(count);
+    for(u32 f=0;f<nf;++f){u16 child=0;memcpy(&child,m.data()+12+row*f,2);if(child>=count)return "child_range";faces[child].push_back(f);}
+    constexpr u32 samples=128;
+    for(u32 c=0;c<count;++c){
+        if(faces[c].empty())continue; // the profile takes this child from the model as it is
+        const u8 *child=nullptr,*verts=nullptr;size_t child_size=0,verts_size=0;
+        if(!ogf_chunk(kids,kids_size,c,child,child_size)||!ogf_chunk(child,child_size,3,verts,verts_size)||verts_size<8)return "child_vertices";
+        u32 type=0,n=0;memcpy(&type,verts,4);memcpy(&n,verts+4,4);
+        const u32 links=type&&type%0x12071980u==0?type/0x12071980u:type;
+        const size_t strides[]={0,60,64,70,76},offsets[]={0,0,4,6,8};
+        if(links<1||links>4||!n||n>65535||verts_size<8+strides[links]*n)return "child_vertex_format";
+        std::vector<Fvector> points(n);
+        for(u32 v=0;v<n;++v)memcpy(&points[v],verts+8+strides[links]*v+offsets[links],12);
+        const u32 total=std::min<u32>(samples,u32(faces[c].size()));u32 near_points=0;
+        for(u32 s=0;s<total;++s){
+            u32 id=0;memcpy(&id,g.data()+20+vertex*nv+face*size_t(faces[c][size_t(s)*faces[c].size()/total]),4);
+            if(id>=nv)return "profile_index";
+            Fvector p;memcpy(&p,g.data()+20+vertex*id,12);
+            for(const auto& q:points)if(p.distance_to_sqr(q)<.02f*.02f){++near_points;break;}
+        }
+        worst=std::min<float>(worst,float(near_points)/float(total));
+    }
+    return worst<.7f?"child_positions":nullptr; // 20 sampled 2.0 models: 86 % or more in every child
+}
 const char* read_model_plan(const ModelReadPlan& plan,gfy_live::AssetInput& input,PreparedSeparation& separation){
+    bool other_digest=false;
     std::vector<u8> original;
     std::vector<u8>* blobs[]={&original,&input.source_geometry,&input.closed_envelope,&input.base_occupancy,
         &input.source_shading,&input.occlusion_geometry,&input.source_children,&input.material_slots,&input.accessory_surfaces,&input.render_field};
     for(unsigned i=0;i<plan.file_count;++i){
         if(i>=8&&plan.files[i].path.empty())continue;
-        if(!model_blob(plan.files[i],*blobs[i]))return "fullbody_profile_hash_or_size";
-        if(i==0)std::vector<u8>().swap(original);
+        if(!model_blob(plan.files[i],*blobs[i])){
+            if(i||original.empty()||plan.file_count<8)return "fullbody_profile_hash_or_size";
+            other_digest=true; // read, but not the profile's file: compared below
+        }
+        if(i==0&&!other_digest)std::vector<u8>().swap(original);
+    }
+    if(other_digest){
+        float worst=0;const char* why=model_shape_mismatch(original,input,worst);
+        Msg("%s [painter_goyu] model=%s other digest than its profile, %s%s (worst child %.0f%% within 2 cm)",why?"!":"*",
+            plan.files[0].path.c_str(),why?"refused: ":"shape fits, used",why?why:"",worst*100.f);
+        if(why)return "fullbody_profile_hash_or_size";
     }
     read_separation(plan,input,separation);
     return nullptr;

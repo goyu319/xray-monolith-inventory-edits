@@ -2716,7 +2716,13 @@ float CActor::Radius() const
 {
 	float R = inherited::Radius();
 	CWeapon* W = smart_cast<CWeapon*>(inventory().ActiveItem());
-	if (W) R += W->Radius();
+	if (W)
+	{
+		// GOYU: attachments count in the weapon's sphere, so one badly placed attachment made the actor hundreds of
+		// meters wide and he touched distant level changers. No gun is longer than this.
+		const float weapon_radius = W->Radius();
+		R += _valid(weapon_radius) ? _min(weapon_radius, 2.f) : 0.f;
+	}
 	return R;
 }
 
