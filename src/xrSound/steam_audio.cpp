@@ -60,6 +60,7 @@ xr_vector<Voice*> g_incoming;
 xr_vector<Voice*> g_voices;
 std::atomic<int> g_voice_count{ 0 };
 std::atomic<float> g_listener_indoor{ 0.f }; // SetListenerIndoor
+std::atomic<float> g_body_indoor{ 1.f }; // SetListenerIndoor
 
 std::mutex g_pool_mutex;
 xr_vector<Voice*> g_pool_free;
@@ -393,6 +394,7 @@ void PublishParameters(Voice& v)
 		cfg.reflections_gain,
 		cfg.gunfire_gain,
 		cfg.body_send,
+		cfg.body_outdoor,
 		cfg.indoor_room,
 		cfg.keep_tails != 0,
 	};
@@ -403,6 +405,7 @@ void PublishParameters(Voice& v)
 		SteamAudioGains::FlatInput in{};
 		in.smooth_volume = e.smooth_volume;
 		in.listener_indoor = g_listener_indoor.load(std::memory_order_relaxed);
+		in.body_indoor = g_body_indoor.load(std::memory_order_relaxed);
 		in.is_body = v.kind == Kind::Body;
 		in.loud = v.loud;
 		in.tail = v.tail;
@@ -567,8 +570,9 @@ void SetWind(const Fvector& velocity)
 	g_wind = velocity;
 }
 
-void SetListenerIndoor(float share)
+void SetListenerIndoor(float share, float body_share)
 {
+	g_body_indoor.store(std::clamp(body_share, 0.f, 1.f), std::memory_order_relaxed);
 	g_listener_indoor.store(std::clamp(share, 0.f, 1.f), std::memory_order_relaxed);
 }
 

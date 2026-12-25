@@ -512,6 +512,9 @@ void CWeaponSSRS::state_Fire(float dt)
 
 		VERIFY(!m_magazine.empty());
 
+		// GOYU: a late frame carries at most 50 ms over, so a hitch doesn't let several rounds go at once.
+		fShotTimeCounter = _max(fShotTimeCounter, -0.05f);
+
 		while (!m_magazine.empty() && fShotTimeCounter < 0 && (IsWorking() || m_bFireSingleShot) && (m_iQueueSize < 0 ||
 			m_iShotNum < m_iQueueSize))
 		{

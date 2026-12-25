@@ -185,7 +185,8 @@ struct IndoorTracker : public pureFrame
 		const CDB::MODEL* model = g_pGameLevel ? g_pGameLevel->ObjectSpace.GetStaticModel() : nullptr;
 		const bool on = SteamAudio::g_settings.enabled && g_pGameLevel && g_pGameLevel->bReady &&
 			model && model->get_tris_count() > 0;
-		SteamAudio::SetListenerIndoor(on && g_enabled ? IndoorShare(Enclosure()) : 0.f);
+		const float share = on ? IndoorShare(Enclosure()) : 0.f;
+		SteamAudio::SetListenerIndoor(g_enabled ? share : 0.f, share);
 	}
 };
 IndoorTracker g_tracker;

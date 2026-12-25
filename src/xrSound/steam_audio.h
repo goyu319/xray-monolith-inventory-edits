@@ -25,6 +25,7 @@ struct Settings
 	int auto_enable = 1;
 	int scope = 2; // snd_steam_audio_scope: 0 the listed sources, 1 every world sound, 2 every sound
 	int full_voices = 32; // snd_steam_audio_full_voices: the loudest world sounds with their own reflections
+	float body_outdoor = 0.1f; // snd_steam_audio_body_outdoor: share of body_send left under open sky
 	float body_send = 0.5f; // snd_steam_audio_body_send: the player's own 2D sounds into the room reverb
 	int doppler = 1; // snd_steam_audio_doppler: the stock Doppler formula, with snd_steam_audio_propagation 0 only
 	// snd_steam_audio_propagation: world sounds arrive distance / 343 m/s late (a shot 300 m away 0.9 s after it), and
@@ -88,7 +89,7 @@ struct Settings
 extern Settings g_settings;
 // How far indoors the listener is, 0..1 (gunfire_tails.cpp, every frame): the room reverb's decay, and the
 // room reverb the player's gunfire gets with keep_tails 1.
-void SetListenerIndoor(float share);
+void SetListenerIndoor(float share, float body_share); // body_share: also with the indoor gunfire takes off
 // The weather's wind (m/s, engine coordinates, horizontal), a few times a second.
 void SetWind(const Fvector& velocity);
 // Game objects that may sound soon (NPCs near the listener, the game module sends them a few times a second): their

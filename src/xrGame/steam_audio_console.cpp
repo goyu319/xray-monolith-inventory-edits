@@ -219,6 +219,7 @@ void RegisterConsoleCommands()
 	CMD4(CCC_Integer, "snd_steam_audio_auto", &s.auto_enable, 0, 1);
 	CMD4(CCC_Integer, "snd_steam_audio_scope", &s.scope, 0, 2);
 	CMD4(CCC_Integer, "snd_steam_audio_full_voices", &s.full_voices, 0, 40);
+	CMD4(CCC_Float, "snd_steam_audio_body_outdoor", &s.body_outdoor, 0.f, 1.f);
 	CMD4(CCC_Float, "snd_steam_audio_body_send", &s.body_send, 0.f, 2.f);
 	CMD4(CCC_Integer, "snd_steam_audio_doppler", &s.doppler, 0, 1);
 	CMD4(CCC_Integer, "snd_steam_audio_propagation", &s.propagation, 0, 1);

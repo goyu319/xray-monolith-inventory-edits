@@ -29,6 +29,7 @@ struct GainConfig
 	float reflections_gain = 1.f;
 	float gunfire_gain = 1.f;
 	float body_send = 0.5f;
+	float body_outdoor = 0.1f;
 	float indoor_room = 1.f;
 	bool keep_tails = true;
 };
@@ -37,6 +38,7 @@ struct FlatInput
 {
 	float smooth_volume = 0.f;
 	float listener_indoor = 0.f;
+	float body_indoor = 1.f; // how far indoors the listener is, for the player's other sounds
 	bool is_body = false;
 	bool loud = false;
 	bool tail = false;
@@ -81,6 +83,12 @@ inline VoiceGains ComputeFlat(const FlatInput& in, const GainConfig& cfg)
 	// recorded tail layers never feed the room reverb.
 	if (in.loud && cfg.keep_tails)
 		send *= in.tail ? 0.f : std::max(cfg.indoor_room, 0.f) * std::clamp(in.listener_indoor, 0.f, 1.f);
+	// Footsteps, gear and reloads have no room to fill under open sky.
+	if (!in.loud)
+	{
+		const float outdoor = std::clamp(cfg.body_outdoor, 0.f, 1.f);
+		send *= outdoor + (1.f - outdoor) * std::clamp(in.body_indoor, 0.f, 1.f);
+	}
 	out.room_send = vol * send * std::max(cfg.reflections_gain, 0.f);
 	return out;
 }

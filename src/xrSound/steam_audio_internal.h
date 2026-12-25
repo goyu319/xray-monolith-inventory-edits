@@ -689,6 +689,7 @@ extern xr_vector<Voice*> g_incoming;
 extern xr_vector<Voice*> g_voices;
 extern std::atomic<int> g_voice_count;
 extern std::atomic<float> g_listener_indoor; // SetListenerIndoor
+extern std::atomic<float> g_body_indoor; // SetListenerIndoor
 extern std::mutex g_pool_mutex;
 extern xr_vector<Voice*> g_pool_free;
 extern ReflectionSlot g_reflection_slots[kReflectionPool];
