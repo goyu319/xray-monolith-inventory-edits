@@ -20,6 +20,18 @@ void CSE_ALifeObject::spawn_supplies()
 		spawn_supplies(*m_ini_string);
 }
 
+// GOYU: a DLTX override (![section]) of an item no enabled mod defines leaves a section without a class, and spawning it
+// is a fatal error. Leave such an item out of the character's supplies and say so.
+static bool supply_exists(LPCSTR section, LPCSTR owner)
+{
+	if (!pSettings->section_exist(section))
+		return false;
+	if (pSettings->line_exist(section, "class"))
+		return true;
+	Msg("! [spawn_supplies] item [%s] of [%s] has no class (only overrides of it are loaded), left out", section, owner);
+	return false;
+}
+
 void CSE_ALifeObject::spawn_supplies(LPCSTR ini_string)
 {
 	if (!ini_string)
@@ -80,7 +92,7 @@ void CSE_ALifeObject::spawn_supplies(CInifile& ini)
 			if (ini.r_line(loadout_section, OnlyOne.at(sel), &itmSection, &V))
 			{
 				VERIFY(xr_strlen(itmSection));
-				if (pSettings->section_exist(itmSection))
+				if (supply_exists(itmSection, *s_name))
 				{
 					u32 spawn_count = 1;
 					bool bScope = false;
@@ -161,7 +173,7 @@ void CSE_ALifeObject::spawn_supplies(CInifile& ini)
 		{
 			VERIFY(xr_strlen(N));
 
-			if (pSettings->section_exist(N)) //Alundaio: verify item section exists!
+			if (supply_exists(N, *s_name)) //Alundaio: verify item section exists!
 			{
 				float f_cond = 1.0f;
 				bool bScope = false;
