@@ -122,12 +122,14 @@ struct AssetInput {
     bool record_resolved_cuts{}; // Optional CPU history; default off, no renderer consumer.
     bool analytic_channels{}; // PRIVATE opt-in. Coverage remains unqualified; diagnostic build only.
     bool allow_renderer_rebuild{}; // Private opt-in; no renderer integration by default.
+    bool borrowed_surface{}; // GOYU (BorrowedProfile.h): the envelope is another model's, so an exit point lies near this surface, not on it.
     double damage_pitch{}; // Zero uses asset pitch; fullbody wound cells can use 2/1/0.5 mm.
     std::vector<JointRegion> joints; // Lua dimensions + exact native bind-space pivots.
 };
 // Resolved loose-file names only: the owner resolves engine VFS precedence.
 // Workers read immutable bytes and never call the engine filesystem or Lua.
-struct AssetFile {std::string path;Hash expected{};std::size_t max_bytes{32u*1024u*1024u};};
+// data (GOYU, borrowed_profile): the bytes themselves, made in memory; path is then a name only and nothing is read.
+struct AssetFile {std::string path;Hash expected{};std::size_t max_bytes{32u*1024u*1024u};std::shared_ptr<const std::vector<std::uint8_t>> data;};
 using AssetFiles=std::array<AssetFile,10>; // Original OGF, seven profile blobs, optional accessory surfaces, optional render field.
 using AssetLoader=std::function<void(AssetInput&)>;
 using CheckedAssetLoader=std::function<const char*(AssetInput&)>;

@@ -36,6 +36,7 @@ inline bool gs3On(){static const bool on=[]{const char*e=std::getenv("GFY_GS3");
 namespace separation_detail {
 inline std::vector<std::uint8_t> read(const AssetFile&spec,AssetHashFunction hash){
  need(hash&& !spec.path.empty()&&spec.max_bytes>0&&spec.max_bytes<=640u*1024u*1024u,"separation_file_descriptor");
+ if(spec.data){need(!spec.data->empty()&&hash(spec.data->data(),spec.data->size())==spec.expected,"separation_blob_hash");return *spec.data;}
  std::ifstream f(spec.path,std::ios::binary|std::ios::ate);need(bool(f),"separation_file_open");
  const auto length=f.tellg();need(length>0&&std::uint64_t(length)<=spec.max_bytes,"separation_file_size");
  std::vector<std::uint8_t>bytes(static_cast<std::size_t>(length));f.seekg(0);

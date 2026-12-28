@@ -1506,8 +1506,10 @@ public:
  struct EnvelopeTiles {std::mutex mutex;std::unordered_map<std::uint64_t,std::shared_ptr<const std::vector<std::uint32_t>>> map;
   std::unordered_map<std::uint64_t,signed char> sides;}; // tiles no envelope face touches: 1 inside, 0 outside (one inside() per tile per asset)
  mutable EnvelopeTiles envelope_tiles;
+ bool borrowed_surface{}; // AssetInput::borrowed_surface
  explicit Asset(const AssetInput&input):record_resolved_cuts(input.record_resolved_cuts||input.analytic_channels),allow_renderer_rebuild(input.allow_renderer_rebuild),analytic_channels(input.analytic_channels),gear_body(gearBodyStart(input)),source(gear_body.deferred?Source{}:sourceBytes(input.source_geometry)),envelope(sourceBytes(input.closed_envelope)),occlusion(sourceBytes(input.occlusion_geometry,true)),base(gridBytes(input.base_occupancy)),source_tree(source),envelope_tree(envelope,!input.source_children.empty()),source_hash(input.source_hash),rig_hash(input.rig_hash),source_child(input.source_child),original_children(input.original_child_count){
   if(gear_body.deferred)source=sourceBytes(input.source_geometry); // gearbody: read here; the gear joins it below, then its tree is built
+  borrowed_surface=input.borrowed_surface;
   need(source_child<original_children&&original_children<gfy_packed::max_child_slots,"source_child_profile");
   need(input.accessory_surfaces.empty()||!input.source_children.empty(),"accessory_surface_requires_fullbody");
   accessory_surface_bytes=input.accessory_surfaces;
@@ -3525,7 +3527,7 @@ void runBurnPrime(Work& task) {
        // A closure across an original mouth/eye opening is not exterior skin.
        double nearest=std::numeric_limits<double>::infinity();std::uint32_t face=0;Vec p;
        i.asset->source_tree.nearest(0,exit.point,nearest,face,p);
-       if(nearest<1e-10){result.exit_surface=woundSurface(i.asset->source,face,p);result.penetrated=result.exit_surface.valid;}
+       if(nearest<(i.asset->borrowed_surface?.03*.03:1e-10)){result.exit_surface=woundSurface(i.asset->source,face,p);result.penetrated=result.exit_surface.valid;}
       }
       // The burst crater is wider than the plain exit flare (Tunnel::flareAt): report the size Lua will see on the skin.
       if(result.penetrated&&event.burst>0)result.exit_radius*=1+std::min(1.5,event.burst*1.2);

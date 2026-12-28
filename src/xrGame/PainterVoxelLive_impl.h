@@ -6,6 +6,7 @@ extern int g_goyu_painter_asset_cap_mb; // GOYU: console_commands.cpp (painter_a
 #include <chrono>
 #include "PainterBurnHost.h"
 #include "painter_voxel/PainterPieceContinuation.h"
+#include "painter_voxel/BorrowedProfile.h" // GOYU
 #include "painter_voxel/PainterExplosions.h"
 #include "../Layers/xrRender/BloodNativeProfile.h"
 #include "../Layers/xrRender/PainterHitMain.h" // triggerhitch
@@ -161,11 +162,13 @@ struct ModelReadPlan {
     bool has_separation=false;
     std::string separation_reason="separation_metadata_unavailable";
     unsigned file_count=10;
+    bool borrowed=false; // GOYU: files[1..] are another model's profile (BorrowedProfile.h)
 };
 struct PreparedSeparation {
     bool ready=false;
     std::string reason;
     gfy_live::SeparationInput input;
+    bool borrowed=false;gfy_live::Hash borrowed_source{};u16 borrowed_children=0; // GOYU: the identity made on the worker
 };
 struct PreparedQuality {
     gfy_live::AssetInput input;
@@ -464,6 +467,17 @@ void read_separation(const ModelReadPlan& plan,const gfy_live::AssetInput& asset
 }
 gfy_live::Hash rig_hash(const xr_vector<RuntimeSkinBone>& rig){std::vector<u8>raw;for(const auto&b:rig){auto append=[&](const void*p,size_t n){auto*x=static_cast<const u8*>(p);raw.insert(raw.end(),x,x+n);};append(b.name.c_str(),b.name.size()+1);append(&b.parent,sizeof(b.parent));append(&b.model_to_bone,sizeof(b.model_to_bone));}return hash(raw.data(),raw.size());}
 gfy_live::Matrix matrix(const Fmatrix&m){gfy_live::Matrix out;out.row_major={m._11,m._21,m._31,m._41,m._12,m._22,m._32,m._42,m._13,m._23,m._33,m._43,m._14,m._24,m._34,m._44};return out;}
+// GOYU: a borrowed anatomy is only right on the original's bind pose (GFY's bodies use three; PHYBIND1 holds each bone's
+// rest-to-bone matrix, row major).
+bool borrowed_rig_fits(IKinematics* k,const gfy_live::AssetFile& frames){
+    if(!k||!frames.data||frames.data->size()!=76u+258u*size_t(k->LL_BoneCount()))return false;
+    for(u16 b=0;b<k->LL_BoneCount();++b){
+        std::array<double,16> rest;memcpy(rest.data(),frames.data->data()+76+258u*size_t(b)+2,sizeof rest);
+        const auto own=matrix(k->LL_GetData(b).m2b_transform);
+        for(unsigned i=0;i<16;++i)if(!(std::abs(rest[i]-own.row_major[i])<.01))return false;
+    }
+    return true;
+}
 bool same_rig(IKinematics*k,const xr_vector<RuntimeSkinBone>&rig){if(!k||rig.size()!=k->LL_BoneCount())return false;for(u16 i=0;i<k->LL_BoneCount();++i)if(rig[i].name!=k->LL_BoneName_dbg(i)||rig[i].parent!=k->LL_GetData(i).GetParentID()||memcmp(&rig[i].model_to_bone,&k->LL_GetData(i).m2b_transform,sizeof(Fmatrix)))return false;return true;}
 bool original_physical_parents(IKinematics* k,CPhysicsShell* shell,
     std::vector<u16>& parents){
@@ -508,6 +522,18 @@ bool joint_profile(CScriptGameObject* npc,IKinematics*k,gfy_live::AssetInput&inp
 }
 std::unique_ptr<CInifile> model_catalog;
 bool missing_material=false;
+// GOYU: painter_borrowed_profiles.ltx, [sw1zzy_gear] "g028 = actors\stalker_dolg\stalker_dolg_4": every
+// actors\swgear*\g028_<head> wears that original's body, so it takes its anatomy (BorrowedProfile.h).
+std::unique_ptr<CInifile> borrowed_catalog;
+std::string borrowed_base(const std::string& name){
+    if(!borrowed_catalog||!model_catalog||name.compare(0,13,"actors\\swgear"))return {};
+    const auto slash=name.find_last_of('\\');const auto end=name.find('_',slash+1);
+    if(slash<13||end==std::string::npos)return {};
+    const std::string id=name.substr(slash+1,end-slash-1);
+    if(id.empty()||!borrowed_catalog->section_exist("sw1zzy_gear")||!borrowed_catalog->line_exist("sw1zzy_gear",id.c_str()))return {};
+    std::string base=borrowed_catalog->r_string("sw1zzy_gear",id.c_str());
+    return model_catalog->line_exist("models",base.c_str())?base:std::string();
+}
 void warm_model_catalog(){
     static bool checked=false;
     if(checked)return;
@@ -520,6 +546,9 @@ void warm_model_catalog(){
             const auto dds=std::string(model_catalog->r_string("materials",key.c_str()))+".dds";
             if(!FS.exist("$game_textures$",dds.c_str())){missing_material=true;break;}
         }
+        FS.update_path(path,"$game_config$","painter_borrowed_profiles.ltx");
+        if(FS.exist(path)){borrowed_catalog=std::make_unique<CInifile>(path,TRUE,TRUE,FALSE);
+            Msg("* [painter_goyu] borrowed profiles: %u outfits",borrowed_catalog->section_exist("sw1zzy_gear")?borrowed_catalog->line_count("sw1zzy_gear"):0u);}
     }
     checked=true;
 }
@@ -528,7 +557,8 @@ PreparedQuality* fullbody_model(LPCSTR visual,std::string&error,bool target=fals
     if(!catalog)return nullptr;
     std::string name=visual?visual:"";for(auto&c:name){if(c=='/')c='\\';else if(c>='A'&&c<='Z')c=char(c-'A'+'a');}
     if(name.size()>4&&name.substr(name.size()-4)==".ogf")name.resize(name.size()-4);
-    if(!catalog->line_exist("models",name.c_str()))return nullptr;
+    const std::string own=name;bool borrowed=false;
+    if(!catalog->line_exist("models",name.c_str())){name=borrowed_base(own);if(name.empty())return nullptr;borrowed=true;}
     const std::string digest=catalog->r_string("models",name.c_str());
     if(digest.size()!=64||digest.find_first_not_of("0123456789abcdef")!=std::string::npos){error="fullbody_catalog_digest";return nullptr;}
     const int quality=painter_voxel_effective_quality();
@@ -536,7 +566,7 @@ PreparedQuality* fullbody_model(LPCSTR visual,std::string&error,bool target=fals
     // override files change _q1 only). The wound cell size comes from the selected quality alone (input.damage_pitch below),
     // and prepared assets are kept per cell size: an asset of one size is never handed out for the other.
     const std::string section=digest+"_q1";
-    const std::string asset_key=section+"@"+std::to_string(quality);
+    const std::string asset_key=section+(borrowed?"|"+own:std::string())+"@"+std::to_string(quality);
     if(!catalog->section_exist(section.c_str())){error="fullbody_quality_not_installed";return nullptr;}
     auto found=model_assets.find(asset_key);if(found!=model_assets.end()){found->second.access=++model_access;error=found->second.preparation_error;return &found->second;}
     // Match the owner pool: ten different Stalker outfits must not fail just
@@ -556,12 +586,12 @@ PreparedQuality* fullbody_model(LPCSTR visual,std::string&error,bool target=fals
      if(model_assets.size()>=32){error="fullbody_resident_asset_capacity";return nullptr;}
      if(bytes+incoming>asset_cap_bytes){if(!target){error="fullbody_asset_budget";return nullptr;}
         const auto m=system_memory();if(m.valid&&m.avail_commit<incoming+(384ull<<20)){error="fullbody_resident_asset_capacity";return nullptr;}}}
-    const std::string original=name+".ogf";
+    const std::string original=own+".ogf";
     PreparedQuality staged;staged.fullbody=true;staged.access=++model_access;staged.input.source_hash=hex(digest.c_str());
     staged.input.damage_pitch=profile_quality_pitch[quality];
     if(missing_material){error="fullbody_tissue_texture_missing";return nullptr;}
     staged.read_plan=std::make_shared<ModelReadPlan>();
-    auto& plan=*staged.read_plan;
+    auto& plan=*staged.read_plan;plan.borrowed=borrowed;
     staged.tissue_textures.resize(64);
     for(unsigned i=1;i<64;++i){const std::string key=std::to_string(i);if(!catalog->line_exist("materials",key.c_str()))continue;
         staged.tissue_textures[i]=catalog->r_string("materials",key.c_str());
@@ -664,7 +694,41 @@ const char* model_shape_mismatch(const std::vector<u8>& ogf,const gfy_live::Asse
     }
     return worst<.7f?"child_positions":nullptr; // 20 sampled 2.0 models: 86 % or more in every child
 }
+// GOYU: the model's own surface on the original body's anatomy (BorrowedProfile.h). Worker thread.
+const char* read_borrowed_plan(const ModelReadPlan& plan,gfy_live::AssetInput& input,PreparedSeparation& separation){
+    std::vector<u8> model,bindings,physics,frames,roots;
+    const char* name=plan.files[0].path.c_str();
+    auto refuse=[&](const char* why){Msg("! [painter_goyu] model=%s borrowed profile refused: %s",name,why);return "borrowed_profile";};
+    if(!FS.read_optional_blob("$game_meshes$",name,plan.files[0].max_bytes,model))return refuse("model_file");
+    std::vector<u8>* blobs[]={nullptr,&input.source_geometry,&input.closed_envelope,&input.base_occupancy,
+        &input.source_shading,&input.occlusion_geometry,&input.source_children,&input.material_slots,&input.accessory_surfaces,&input.render_field};
+    for(unsigned i=1;i<plan.file_count;++i)
+        if(!(i>=8&&plan.files[i].path.empty())&&!model_blob(plan.files[i],*blobs[i]))return refuse("original_profile_hash_or_size");
+    const auto& from=plan.separation;const bool coat=!from.coat_roots.path.empty();
+    if(!plan.has_separation||!model_blob(from.surface_bindings,bindings)||!model_blob(from.physics_elements,physics)||
+       !model_blob(from.bone_frames,frames)||(coat&&!model_blob(from.coat_roots,roots)))return refuse("original_separation_files");
+    gfy_live::borrowed_profile::Input make;make.ogf=&model;make.identity=hash(model.data(),model.size());
+    make.source_geometry=&input.source_geometry;make.source_shading=&input.source_shading;make.source_children=&input.source_children;
+    make.occlusion_geometry=&input.occlusion_geometry;make.accessory_surfaces=&input.accessory_surfaces;
+    make.surface_bindings=&bindings;make.physics_elements=&physics;make.bone_frames=&frames;if(coat)make.coat_roots=&roots;
+    u32 children=0;gfy_live::borrowed_profile::Report report;
+    if(const char* why=gfy_live::borrowed_profile::build(make,children,&report))return refuse(why);
+    if(!children||children>=gfy_packed::max_child_slots)return refuse("child_count");
+    input.source_hash=make.identity;input.original_child_count=u16(children);input.source_child=0;input.borrowed_surface=true;
+    auto& out=separation.input;out=from;out.accessories.clear();
+    auto memory=[&](gfy_live::AssetFile& file,std::vector<u8> bytes){
+        file.path=name;file.expected=hash(bytes.data(),bytes.size());file.max_bytes=bytes.size();
+        file.data=std::make_shared<const std::vector<u8>>(std::move(bytes));};
+    memory(out.surface_bindings,std::move(bindings));memory(out.physics_elements,std::move(physics));memory(out.bone_frames,std::move(frames));
+    memory(out.accessory_surfaces,input.accessory_surfaces);if(coat)memory(out.coat_roots,std::move(roots));
+    separation.ready=true;separation.reason.clear();
+    separation.borrowed=true;separation.borrowed_source=make.identity;separation.borrowed_children=u16(children);
+    Msg("* [painter_goyu] model=%s borrowed profile: children=%u vertices=%u triangles=%u gear_children=%u coat_vertices=%u fit=%.0f%%",
+        name,report.children,report.vertices,report.faces,report.gear_children,report.rooted,report.fit*100.f);
+    return nullptr;
+}
 const char* read_model_plan(const ModelReadPlan& plan,gfy_live::AssetInput& input,PreparedSeparation& separation){
+    if(plan.borrowed)return read_borrowed_plan(plan,input,separation);
     bool other_digest=false;
     std::vector<u8> original;
     std::vector<u8>* blobs[]={&original,&input.source_geometry,&input.closed_envelope,&input.base_occupancy,
@@ -693,7 +757,8 @@ void painter_voxel_preload_catalog(){painter_voxel_native::warm_model_catalog();
 bool painter_voxel_catalog_has_key(LPCSTR visual_key)
 {
     const auto* catalog = painter_voxel_native::model_catalog.get();
-    return visual_key && *visual_key && catalog && catalog->line_exist("models", visual_key);
+    return visual_key && *visual_key && catalog &&
+        (catalog->line_exist("models", visual_key) || !painter_voxel_native::borrowed_base(visual_key).empty());
 }
 bool painter_voxel_live_warm()
 {
@@ -783,6 +848,11 @@ bool CCharacterPhysicsSupport::BindPainterVoxelLive(bool target)
                 selected.separation_ready=selected.read_result->ready;
                 selected.separation_reason=std::move(selected.read_result->reason);
                 selected.separation_input=std::move(selected.read_result->input);
+                if(selected.read_result->borrowed){ // GOYU: the model's own digest and child count, known since the worker read it
+                    input.source_hash=selected.read_result->borrowed_source;input.original_child_count=selected.read_result->borrowed_children;
+                    owner->original_children=input.original_child_count;
+                    if(!borrowed_rig_fits(k,selected.read_result->input.bone_frames)){
+                        asset.reset();selected.read_result.reset();selected.preparation_error="borrowed_rig";return reject("borrowed_rig");}}
                 selected.read_result.reset();selected.warmed_legacy.reset();}
             else{if(selected.fullbody&&!joint_profile(m_EntityAlife.lua_game_object(),k,input))return reject("invalid_or_missing_script_joint_profile");
                 input.analytic_channels=true;input.allow_renderer_rebuild=true;input.rig_hash=rig;prepared_rig=rig;
