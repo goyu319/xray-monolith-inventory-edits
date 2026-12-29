@@ -567,8 +567,7 @@ void CResourceManager::ReloadTextureFile(LPCSTR path)
 			xrCriticalSectionGuard guard(creationGuard);
 			for (const auto& pair : m_textures)
 				if (0 == stricmp(pair.first, name))
-					if (pair.second->try_acquire())
-						textures.push_back(ref_texture(pair.second, false));
+					textures.push_back(ref_texture(pair.second));
 		}
 		if (textures.empty())
 			return;
