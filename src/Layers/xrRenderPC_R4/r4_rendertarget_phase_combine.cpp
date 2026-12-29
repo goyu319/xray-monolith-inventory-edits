@@ -98,9 +98,7 @@ void CRenderTarget::DoAsyncScreenshot()
 #endif
 		// TODO: this won't work in DX11 with HDR due to texture format incompat
 		HW.pContext->CopyResource(t_ss_async, pBuffer);
-#ifdef XR_DX12_BRIDGE
-        pBuffer->Release();
-#endif
+		_RELEASE(pBuffer);
 
 
 		RImplementation.m_bMakeAsyncSS = false;

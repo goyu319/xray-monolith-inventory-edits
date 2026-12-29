@@ -20,5 +20,12 @@ public:
 	CParticlesAsync();
 
 private:
-	volatile bool IsStarted = false;
+	enum EState : u32
+	{
+		stIdle,
+		stQueued,
+		stRunning,
+	};
+
+	xr_atomic_u32 State = stIdle;
 };

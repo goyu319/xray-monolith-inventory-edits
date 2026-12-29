@@ -13,6 +13,7 @@ void CParticlesAsync::Play()
 	if (DevicePtr && !Device.ParticleWorkerCallback)
 		Device.ParticleWorkerCallback.bind(&CParticlesAsync::Start);
 
+	Instance.State = stQueued;
 	if (!psDeviceFlags.test(mtParticles))
 	{
 		Instance.Start();
@@ -21,7 +22,10 @@ void CParticlesAsync::Play()
 
 void CParticlesAsync::Start()
 {
-	Instance.IsStarted = true;
+	// The worker and Wait both come here, the first one runs the frame's update
+	u32 queued = stQueued;
+	if (!Instance.State.compare_exchange_strong(queued, stRunning))
+		return;
 
 	// GOYU 2026-12-10: keep the main thread from clearing or erasing ps_active while this loop runs
 	xrCriticalSectionGuard ps_guard(g_pGamePersistent->ps_active_lock);
@@ -47,26 +51,26 @@ void CParticlesAsync::Start()
 	}
 
     profileSchedule.Stop();
-	Instance.IsStarted = false;
+	Instance.State = stIdle;
 }
 
 void CParticlesAsync::Wait()
 {
-	if (psDeviceFlags.test(mtParticles))
+	PROF_EVENT("Particles Wait", PROF_CAT(Wait));
+	// A worker that has not begun yet is not waited for
+	Start();
+
+	BloodNativeProfile::Scope profileWait(BloodNativeProfile::Stage::ParticleWait);
+	xrSpinWait w;
+	while (Instance.State == stRunning)
 	{
-		PROF_EVENT("Particles Wait", PROF_CAT(Wait));
-        BloodNativeProfile::Scope profileWait(BloodNativeProfile::Stage::ParticleWait);
-        xrSpinWait w;
-		while (Instance.IsStarted)
-		{
-            w();
-		}
+		w();
 	}
 }
 
 void CParticlesAsync::ForceUpdate(intrusive_ptr<CPS_Instance> Obj)
 {
-	if (!Instance.IsStarted)
+	if (!NeedForceUpdate())
 		return;
 
     // Legacy synchronous forced updates are outside the worker-loop scope.
@@ -76,7 +80,7 @@ void CParticlesAsync::ForceUpdate(intrusive_ptr<CPS_Instance> Obj)
 
 bool CParticlesAsync::NeedForceUpdate()
 {
-	return Instance.IsStarted;
+	return Instance.State == stRunning;
 }
 
 CParticlesAsync::CParticlesAsync()
