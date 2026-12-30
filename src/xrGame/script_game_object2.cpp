@@ -789,6 +789,7 @@ void CScriptGameObject::ResetBoneProtections(LPCSTR imm_sect, LPCSTR bone_sect)
 #include "stalker_animation_manager.h"
 #include "CharacterPhysicsSupport.h"
 #include "PhysicsShellHolder.h"
+#include "goyu_fault_guard.h"
 
 void CScriptGameObject::set_visual_name(LPCSTR visual, bool bForce)
 {
@@ -803,7 +804,8 @@ void CScriptGameObject::set_visual_name(LPCSTR visual, bool bForce)
 	CActor* actor = smart_cast<CActor*>(&object());
 	if (actor)
 	{
-		actor->ChangeVisual(visual);
+		auto change = [&] { actor->ChangeVisual(visual); };
+		goyu_fault_guard::run(change, "actor ChangeVisual", "actor", visual);
 		return;
 	}
 

@@ -63,6 +63,7 @@
 #include "smart_cover_planner_target_selector.h"
 #include "../../../xrEngine/CameraBase.h"
 #include "../../bodycam_npc_handling.h"
+#include "../../goyu_fault_guard.h"
 
 #ifdef DEBUG
 #	include "../../alife_simulator.h"
@@ -1628,30 +1629,37 @@ void CAI_Stalker::ChangeVisual(shared_str NewVisual)
 		if (cNameVisual() == NewVisual) return;
 	}
 
-	cNameVisual_set(NewVisual);
+	// GOYU: every step is guarded on its own, so a fault in one is logged and the rest still bind to the new model
+	// (Sw1zzy's Gear dresses NPCs from the actor's Lua update; an unguarded fault cost the actor its script binder)
+	const auto guarded = [&](auto&& body, LPCSTR step)
+	{
+		return goyu_fault_guard::run(body, step, cName().c_str(), NewVisual.c_str());
+	};
+
+	if (!guarded([&] { cNameVisual_set(NewVisual); }, "ChangeVisual: model") && !Visual())
+		return;
 
 	IKinematicsAnimated* V = smart_cast<IKinematicsAnimated*>(Visual());
 	if (V)
 	{
 		if (!g_Alive())
-		{
-			m_pPhysics_support->in_Die(false);
-		}
+			guarded([&] { m_pPhysics_support->in_Die(false); }, "ChangeVisual: in_Die");
 		else
-		{
-			CStepManager::reload(cNameSect_str());
-		}
+			guarded([&] { CStepManager::reload(cNameSect_str()); }, "ChangeVisual: steps");
 
-		CDamageManager::reload(cNameSect_str(), "damage", pSettings);
-		ResetBoneProtections(NULL, NULL);
-		reattach_items();
-		m_pPhysics_support->in_ChangeVisual();
-		animation().reload();
-		movement().reload(cNameSect_str());
+		guarded([&] { CDamageManager::reload(cNameSect_str(), "damage", pSettings); }, "ChangeVisual: damage");
+		guarded([&] { ResetBoneProtections(NULL, NULL); }, "ChangeVisual: protections");
+		guarded([&] { reattach_items(); }, "ChangeVisual: attached items");
+		guarded([&] { m_pPhysics_support->in_ChangeVisual(); }, "ChangeVisual: physics support");
+		guarded([&] { animation().reload(); }, "ChangeVisual: animation");
+		guarded([&] { movement().reload(cNameSect_str()); }, "ChangeVisual: movement");
 	}
 
-	Visual()->dcast_PKinematics()->CalculateBones_Invalidate();
-	Visual()->dcast_PKinematics()->CalculateBones(TRUE);
+	guarded([&]
+	{
+		Visual()->dcast_PKinematics()->CalculateBones_Invalidate();
+		Visual()->dcast_PKinematics()->CalculateBones(TRUE);
+	}, "ChangeVisual: bones");
 };
 
 void CAI_Stalker::BoneCallback(CBoneInstance* B)
