@@ -251,3 +251,9 @@ S.T.A.L.K.E.R. Anomaly + GAMMA 環境の作業メモ（エンジン開発部分�
   - 入れない：SSS24・草のインスタンシング（GOYU/smoke のものを使う）、DX8〜10、CI、テクスチャ読み込みとモデルプールとメモリ統計とスクリーンショットの待ち行列（GOYU に別の実装がある）、体の弾痕・血（Painter）、CPU アフィニティ（本家でも標準オフ）、9ecf15ae（局所ライトの草の影を ssfx_grass_shadows 1 から出す。重くなる）、c9545f8a（NPC スポーン時の HUD モデル読み込み対策の取り消し。GOYU は対策を残す）、shared_str の並べ替え（8f30e73a）
   - 本家 dev の 12/26 以降（リリース前）は入れていない
   - NextRay Engine（CnRJay）は基準にしない：1.0 は DX11 のみで FG なし、Painter/Bodycam なし、差が約 32 万行。良い修正を拾う先
+
+- 2027-01-02：ガスマスク越しの音。コンソールに `snd_helmet`（0〜1、標準 0 = 何も変わらない）と `snd_helmet_volume`（0〜4、標準 1）を追加。どちらも user.ltx に保存しない（MOD のスクリプトがマスクの着脱で切り替えるため。CCC_FloatNotSaved）
+  - 音色は IMSC by SELEVON のヘルメットフィルター（4 バンド EQ × 6 段）と同じ曲線。IMSC は OpenAL のエフェクトスロットで作っているが、ここでは Steam Audio のミックスに届かないので、サンプルに直接かける（xrSound/SoundHelmet.h）。Steam Audio のミックス全体（steam_audio_mixer.cpp）と、OpenAL が直接鳴らす音（SoundRender_TargetA::fill_block）の 2 か所
+  - 音量は IMSC の -9.6 dB ではなく -20 dB。元のままだとマスクなしより 5〜12 dB 大きくなり、足音が割れる
+  - 音楽（st_Music）とイントロにはかけない。切り替えは 0.3 秒のフェード。OpenAL が直接鳴らす 2D のループ音（環境音）だけは先に最大 1.2 秒ぶん読み込んであるので、切り替わりが約 1 秒遅れる
+  - 未確認：ゲーム内の聞こえ方

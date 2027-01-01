@@ -2,6 +2,7 @@
 #pragma hdrstop
 
 #include "steam_audio_internal.h"
+#include "SoundHelmet.h"
 
 // The audio thread and its helpers: every voice rendered into one stereo mix, streamed to one OpenAL source.
 namespace SteamAudio
@@ -913,6 +914,8 @@ void RenderBusBuffer(ALuint buffer, int frame_index)
 	// limiter, the one every stock sound goes through, instead of being clamped here first.
 	for (int i = 0; i < kFrame; ++i)
 		pcm[i * 2] = g_bus.l[i], pcm[i * 2 + 1] = g_bus.r[i];
+	static CSoundHelmetFilter helmet; // [GOYU] snd_helmet, on the whole mix (audio thread only)
+	helmet.ProcessStereo(pcm, kFrame);
 	alBufferData(buffer, AL_FORMAT_STEREO_FLOAT32, pcm, sizeof(pcm), kRate);
 	if (g_dump)
 		fwrite(pcm, sizeof(pcm), 1, g_dump);

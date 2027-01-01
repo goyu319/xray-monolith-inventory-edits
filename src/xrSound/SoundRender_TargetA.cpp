@@ -80,6 +80,7 @@ void CSoundRender_TargetA::start(CSoundRender_Emitter* E)
 	inherited::start(E);
 	invalidate_parameter_cache();
 	startup_buffers_queued = 0;
+	helmet_filter.Start(); // [GOYU] snd_helmet
 
 	// Calc storage
 	buf_block = sdef_target_block * E->source()->m_wformat.nAvgBytesPerSec / 1000;
@@ -327,6 +328,7 @@ void CSoundRender_TargetA::fill_block(ALuint BufferID, const ALuint block_size)
 		prepare_block_storage();
 		m_pEmitter->fill_block(&g_target_temp_data.front(), block_size);
 		SteamAudio::TargetBlock(this, &g_target_temp_data.front(), block_size); // a copy for the reverb (steam_audio.cpp)
+		helmet_block(&g_target_temp_data.front(), block_size); // after the copy: the Steam Audio mix is filtered as a whole
 		A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), block_size, sample_rate));
 	}
 	else
@@ -334,8 +336,18 @@ void CSoundRender_TargetA::fill_block(ALuint BufferID, const ALuint block_size)
 		prepare_block_storage();
 		m_pEmitter->fill_block(&g_target_temp_data_16.front(), block_size);
 		SteamAudio::TargetBlock(this, &g_target_temp_data_16.front(), block_size); // a copy for the reverb (steam_audio.cpp)
+		helmet_block(&g_target_temp_data_16.front(), block_size); // after the copy: the Steam Audio mix is filtered as a whole
 		A_CHK(alBufferData(BufferID, format, &g_target_temp_data_16.front(), block_size, sample_rate));
 	}
+}
+
+// [GOYU] snd_helmet on a sound OpenAL plays itself. Music and the intro stay as they are.
+void CSoundRender_TargetA::helmet_block(void* data, ALuint bytes)
+{
+	if (m_pEmitter->r.bIntro || m_pEmitter->r.s_type == st_Music)
+		return;
+	const int channels = m_pEmitter->source()->m_wformat.nChannels;
+	helmet_filter.Process16(static_cast<short*>(data), int(bytes / sizeof(short)) / channels, channels);
 }
 
 void CSoundRender_TargetA::source_changed()

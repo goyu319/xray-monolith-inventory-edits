@@ -1319,6 +1319,14 @@ public:
 };
 
 extern float ps_rain_indoor_volume; // Rain.cpp
+
+// [GOYU] A value a script sets for the moment (a mask is on): it must not come back from user.ltx at the next start.
+class CCC_FloatNotSaved : public CCC_Float
+{
+public:
+	CCC_FloatNotSaved(LPCSTR N, float* V, float _min, float _max) : CCC_Float(N, V, _min, _max) {}
+	virtual void Save(IWriter*) {}
+};
 ENGINE_API float psHUD_FOV_def = 0.45f;
 ENGINE_API float psHUD_FOV = psHUD_FOV_def;
 ENGINE_API float psCamAttachedFOV = 83.f;
@@ -1515,6 +1523,8 @@ void CCC_Register()
 	CMD2(CCC_Float, "snd_volume_eff", &psSoundVEffects);
 	CMD2(CCC_Float, "snd_volume_music", &psSoundVMusic);
 	CMD4(CCC_Float, "snd_rain_indoor_volume", &ps_rain_indoor_volume, 0.f, 1.f);
+	CMD4(CCC_FloatNotSaved, "snd_helmet", &psSoundHelmet, 0.f, 1.f); // [GOYU] set by the gas mask script
+	CMD4(CCC_FloatNotSaved, "snd_helmet_volume", &psSoundHelmetVolume, 0.f, 4.f);
 	CMD1(CCC_SND_Restart, "snd_restart");
 	CMD3(CCC_Mask, "snd_acceleration", &psSoundFlags, ss_Hardware);
 	CMD3(CCC_Mask, "snd_efx", &psSoundFlags, ss_EFX);

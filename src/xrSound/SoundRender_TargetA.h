@@ -4,6 +4,7 @@
 
 #include "soundrender_Target.h"
 #include "soundrender_CoreA.h"
+#include "SoundHelmet.h"
 
 class CSoundRender_TargetA : public CSoundRender_Target
 {
@@ -28,6 +29,8 @@ public:
 	ALuint buf_block;
 private:
 	u32 startup_buffers_queued;
+	CSoundHelmetFilter helmet_filter; // [GOYU] snd_helmet
+	void helmet_block(void* data, ALuint bytes);
 	void fill_block(ALuint BufferID, ALuint block_size);
 	void prepare_block_storage();
 	void queue_initial_buffer();

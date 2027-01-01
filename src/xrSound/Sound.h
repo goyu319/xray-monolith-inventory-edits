@@ -38,6 +38,8 @@ XRSOUND_API extern float psSoundVMusic;
 XRSOUND_API extern float psSoundVMusicFactor;
 XRSOUND_API extern float psSoundRolloff;
 XRSOUND_API extern int psSoundDirectStereo; // snd_direct_stereo: 2D stereo sources play straight to L/R (no virtual speakers)
+XRSOUND_API extern float psSoundHelmet; // [GOYU] snd_helmet: how much the world sounds as from inside a gas mask, 0..1 (SoundHelmet.h)
+XRSOUND_API extern float psSoundHelmetVolume; // [GOYU] snd_helmet_volume: level of the sound heard through the mask
 XRSOUND_API extern float psSoundGainLimit; // snd_gain_limit: max source gain (1 = vanilla)
 XRSOUND_API extern float psSoundMaxDistanceMultiplier;
 XRSOUND_API extern float psSoundMaxAIDistanceMultiplier;
