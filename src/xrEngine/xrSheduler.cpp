@@ -150,7 +150,10 @@ void CSheduler::internal_Registration()
 
 void CSheduler::internal_Register(ISheduled* O, BOOL RT)
 {
-	VERIFY(!O->shedule.b_locked);
+	// GOYU 2027-01-02: never dereference O here. The op is replayed later than Register(), and an object that
+	// registered and died in between has its Unregister op right behind this one. Writing b_RT (already set by
+	// Register()) cleared one bit in whatever reused the memory: twice it was a pass_spec::inputs pointer of
+	// bus_runs, and bus_passes_update() crashed at the next level load.
 	if (RT)
 	{
 		// Fill item structure
@@ -158,7 +161,6 @@ void CSheduler::internal_Register(ISheduled* O, BOOL RT)
 		TNext.dwTimeForExecute = Device.dwTimeGlobal;
 		TNext.dwTimeOfLastExecute = Device.dwTimeGlobal;
 		TNext.Object = O;
-		O->shedule.b_RT = TRUE;
 
 		ItemsRT.push_back(std::move(TNext));
 	}
@@ -169,7 +171,6 @@ void CSheduler::internal_Register(ISheduled* O, BOOL RT)
 		TNext.dwTimeForExecute = Device.dwTimeGlobal;
 		TNext.dwTimeOfLastExecute = Device.dwTimeGlobal;
 		TNext.Object = O;
-		O->shedule.b_RT = FALSE;
 
 		// Insert into priority Queue
 		Push(std::move(TNext));
